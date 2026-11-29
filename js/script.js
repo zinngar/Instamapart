@@ -440,6 +440,8 @@ function updatePreview() {
     // looks once any swap is applied (a typed-in block keeps the matched colour).
     const blockNames = [];
     const blockColors = [];
+    // Whether each block is see-through glass, for the previews.
+    const blockGlass = [];
     const indexOfColor = new Map();
     const nearestCache = new Map();
     const pixels = new Int32Array(width * height);
@@ -466,9 +468,12 @@ function updatePreview() {
             const name = choices[c].id;
             blockNames.push(name);
             blockColors.push(blockById.get(swaps.get(name))?.color ?? colors[c]);
+            blockGlass.push(isGlass(swaps.get(name) ?? name));
         }
         pixels[p] = idx;
-        [data[i], data[i + 1], data[i + 2]] = blockColors[idx];
+        // Glass is shown lit from behind, like a window in daylight.
+        const shown = blockGlass[idx] ? throughGlass(blockColors[idx], SKY) : blockColors[idx];
+        [data[i], data[i + 1], data[i + 2]] = shown;
         data[i + 3] = 255;
     }
     ctx.putImageData(imageData, 0, 0);
@@ -488,6 +493,7 @@ function updatePreview() {
         poleIndex = blockNames.length;
         blockNames.push(POLE_BLOCK.id);
         blockColors.push(blockById.get(swaps.get(POLE_BLOCK.id))?.color ?? POLE_BLOCK.color);
+        blockGlass.push(isGlass(swaps.get(POLE_BLOCK.id) ?? POLE_BLOCK.id));
     }
     const left = pole ? 1 : 0;
     const gridWidth = width + left;
@@ -510,7 +516,7 @@ function updatePreview() {
         waves: Math.max(0.5, Math.min(4, Number($('waves').value) || 1.5)),
         backAt: $('doubleSided').checked ? backAt : null
     });
-    current = { shape, blockNames, blockColors };
+    current = { shape, blockNames, blockColors, blockGlass };
 
     const count = shape.hits.length / 4;
     const radius = Number.isFinite(shape.radius) ? ` · radius ${Math.round(shape.radius)}` : '';
@@ -615,6 +621,14 @@ function finalBlocks() {
 // Camera looks from the south-east, slightly above, like a player would.
 const view = { yaw: -35, pitch: 25 };
 
+// How glass is drawn: tinted light from a pale sky behind it, mixed with
+// whatever solid blocks are behind it.
+const SKY = [205, 225, 245];
+const GLASS_OPACITY = 0.75;
+const isGlass = (id) => /glass/.test(id);
+const throughGlass = (glass, behind, shade = 1) =>
+    glass.map((c, i) => behind[i] * (1 - GLASS_OPACITY) + c * shade * GLASS_OPACITY);
+
 function render3d() {
     const W = preview.width;
     const H = preview.height;
@@ -626,7 +640,7 @@ function render3d() {
     }
 
     if (current && current.shape.hits.length) {
-        const { shape, blockColors } = current;
+        const { shape, blockColors, blockGlass } = current;
         const { sizeX, sizeY, sizeZ, hits } = shape;
         // Camera rotation: yaw around Y, then pitch around X.
         const cy = Math.cos(view.yaw * Math.PI / 180), sy = Math.sin(view.yaw * Math.PI / 180);
@@ -635,6 +649,12 @@ function render3d() {
         const scale = (Math.min(W, H) * 0.46) / radius;
         const half = Math.max(1, Math.ceil(scale * 0.55));
         const depth = new Float32Array(W * H).fill(Infinity);
+        // Glass is kept apart: the nearest glass in front of each pixel, its
+        // colour, and which block it is (to draw each block's frame).
+        const glassDepth = new Float32Array(W * H).fill(Infinity);
+        const glassColor = new Uint8ClampedArray(W * H * 3);
+        const glassBlock = new Int32Array(W * H).fill(-1);
+        const framed = half >= 3;
 
         for (let i = 0; i < hits.length; i += 4) {
             const x = hits[i] - sizeX / 2 + 0.5;
@@ -650,11 +670,21 @@ function render3d() {
             const syy = Math.round(H / 2 - y2 * scale);
             const d = -z2;
             const [r, g, b] = blockColors[hits[i + 3]];
+            const glass = blockGlass[hits[i + 3]];
             for (let py = syy - half; py < syy + half; py++) {
                 if (py < 0 || py >= H) continue;
                 for (let qx = sx - half; qx < sx + half; qx++) {
                     if (qx < 0 || qx >= W) continue;
                     const k = py * W + qx;
+                    if (glass) {
+                        if (d >= glassDepth[k]) continue;
+                        glassDepth[k] = d;
+                        glassColor[k * 3] = r;
+                        glassColor[k * 3 + 1] = g;
+                        glassColor[k * 3 + 2] = b;
+                        glassBlock[k] = i;
+                        continue;
+                    }
                     if (d >= depth[k]) continue;
                     depth[k] = d;
                     px[k * 4] = r;
@@ -676,6 +706,18 @@ function render3d() {
             px[k * 4] *= shade;
             px[k * 4 + 1] *= shade;
             px[k * 4 + 2] *= shade;
+        }
+
+        // Lay the glass over what's behind it: solid blocks, or the sky.
+        for (let k = 0; k < W * H; k++) {
+            if (glassDepth[k] >= depth[k]) continue;
+            const behind = depth[k] === Infinity ? SKY : [px[k * 4], px[k * 4 + 1], px[k * 4 + 2]];
+            let shade = 1 - 0.3 * (glassDepth[k] + radius) / (2 * radius);
+            // Light frame where one glass block meets another, like the game's texture.
+            const edge = framed && ((k % W > 0 && glassBlock[k - 1] !== glassBlock[k]) || (k >= W && glassBlock[k - W] !== glassBlock[k]));
+            if (edge) shade *= 1.4;
+            const color = [glassColor[k * 3], glassColor[k * 3 + 1], glassColor[k * 3 + 2]];
+            [px[k * 4], px[k * 4 + 1], px[k * 4 + 2]] = throughGlass(color, behind, shade);
         }
     }
     previewCtx.putImageData(img, 0, 0);
