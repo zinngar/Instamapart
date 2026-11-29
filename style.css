@@ -190,3 +190,9 @@ a.button {
     color: white;
     text-decoration: none;
 }
+
+label.small {
+    border: 1px solid #999;
+    border-radius: 3px;
+    background: #f4f4f4;
+}

@@ -9,7 +9,7 @@
 </head>
 <body>
     <h1>Instamapart</h1>
-    <p class="tagline">Image → Litematica schematic, at any size and any angle</p>
+    <p class="tagline">Image → Litematica schematic, at any size, any angle and in 3D shapes</p>
     <div class="container">
         <input type="file" id="imageLoader" name="imageLoader" accept="image/*" hidden>
         <label for="imageLoader" id="uploadButton" class="button">Upload Image</label>
@@ -62,6 +62,40 @@
                     <div id="blockGrid"></div>
                 </details>
                 <label class="row"><input type="checkbox" id="transparent" checked> Transparent pixels become air</label>
+            </fieldset>
+
+            <fieldset>
+                <legend>Shape</legend>
+                <label for="shapeType">Shape:</label>
+                <select id="shapeType">
+                    <option value="flat">Flat</option>
+                    <option value="cylinder">Curved: cylinder (tower or curved wall)</option>
+                    <option value="sphere">Curved: sphere (ball or dome)</option>
+                </select>
+                <div id="curveOptions" hidden>
+                    <div class="slider">
+                        <label for="wrap">Wrap around</label>
+                        <input type="range" id="wrap" min="10" max="360" value="180">
+                        <input type="number" id="wrapValue" min="10" max="360" value="180">°
+                    </div>
+                    <label class="row"><input type="checkbox" id="inside"> Picture on the inside (curved wall, ceiling dome)</label>
+                </div>
+                <div class="row">
+                    <label>Thickness <input type="number" id="thickness" min="1" max="32" value="1"> blocks</label>
+                </div>
+                <div class="row">
+                    <label for="relief">Relief:</label>
+                    <select id="relief">
+                        <option value="none">None</option>
+                        <option value="bright">Bright parts stick out</option>
+                        <option value="dark">Dark parts stick out</option>
+                        <option value="depth">From a depth image</option>
+                    </select>
+                    <label id="reliefDepthLabel" hidden>Up to <input type="number" id="reliefDepth" min="1" max="32" value="6"> blocks</label>
+                    <input type="file" id="depthLoader" accept="image/*" hidden>
+                    <label for="depthLoader" id="depthButton" class="small" hidden>Upload depth image</label>
+                </div>
+                <p class="hint" id="shapeHint"></p>
             </fieldset>
 
             <fieldset>

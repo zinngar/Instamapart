@@ -1,5 +1,5 @@
 import { colorToBlockId } from './color-to-block-id.js';
-import { voxelize, rotationMatrix } from './voxelize.js';
+import { voxelize } from './voxelize.js';
 import { buildLitematic } from './litematic.js';
 
 const $ = (id) => document.getElementById(id);
@@ -284,6 +284,83 @@ for (const el of [transparent, solid]) {
     el.addEventListener('change', schedulePreview);
 }
 
+// --- Shape -------------------------------------------------------------------
+
+const shapeType = $('shapeType');
+const relief = $('relief');
+const thicknessInput = $('thickness');
+const reliefDepthInput = $('reliefDepth');
+const MAX_DEPTH = 32;
+let depthImage = null;
+
+const clampDepth = (v) => Math.max(1, Math.min(MAX_DEPTH, Math.round(v) || 1));
+
+function updateShapeControls() {
+    $('curveOptions').hidden = shapeType.value === 'flat';
+    $('reliefDepthLabel').hidden = relief.value === 'none';
+    $('depthButton').hidden = relief.value !== 'depth';
+    $('shapeHint').textContent = relief.value === 'depth'
+        ? (depthImage
+            ? 'Depth image loaded. White sticks out the most, black stays flat.'
+            : 'Upload a greyscale depth image the same shape as your picture. White sticks out the most, black stays flat.')
+        : '';
+}
+
+$('wrap').addEventListener('input', () => {
+    $('wrapValue').value = $('wrap').value;
+    schedulePreview();
+});
+$('wrapValue').addEventListener('input', () => {
+    $('wrap').value = $('wrapValue').value;
+    schedulePreview();
+});
+
+for (const el of [shapeType, relief]) {
+    el.addEventListener('change', () => {
+        updateShapeControls();
+        schedulePreview();
+    });
+}
+for (const el of [$('inside'), thicknessInput, reliefDepthInput]) {
+    el.addEventListener('change', schedulePreview);
+}
+
+$('depthLoader').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) {
+        return;
+    }
+    const img = new Image();
+    img.onload = () => {
+        depthImage = img;
+        updateShapeControls();
+        schedulePreview();
+        URL.revokeObjectURL(img.src);
+    };
+    img.onerror = () => {
+        alert("Failed to load the depth image. Please choose a valid image file.");
+        URL.revokeObjectURL(img.src);
+    };
+    img.src = URL.createObjectURL(file);
+});
+
+// Brightness (0-1) of each pixel of the depth image, stretched to the picture's size.
+function depthImageBrightness(width, height) {
+    const depthCanvas = document.createElement('canvas');
+    depthCanvas.width = width;
+    depthCanvas.height = height;
+    const depthCtx = depthCanvas.getContext('2d');
+    depthCtx.drawImage(depthImage, 0, 0, width, height);
+    const data = depthCtx.getImageData(0, 0, width, height).data;
+    const out = new Float32Array(width * height);
+    for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+        out[p] = luminance(data[i], data[i + 1], data[i + 2]);
+    }
+    return out;
+}
+
+const luminance = (r, g, b) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+
 // --- Image → blocks ---------------------------------------------------------
 
 let previewTimer = null;
@@ -324,8 +401,11 @@ function updatePreview() {
     const indexOfColor = new Map();
     const nearestCache = new Map();
     const pixels = new Int32Array(width * height);
+    // Brightness of the original picture, for relief.
+    const brightness = new Float32Array(width * height);
 
     for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+        brightness[p] = luminance(data[i], data[i + 1], data[i + 2]);
         if (transparent.checked && data[i + 3] < 128) {
             pixels[p] = -1;
             data[i + 3] = 0;
@@ -351,12 +431,28 @@ function updatePreview() {
     }
     ctx.putImageData(imageData, 0, 0);
 
-    const shape = voxelize(width, height, (x, y) => pixels[y * width + x], getAngles(), solid.checked);
+    // Relief: how many blocks each pixel sticks out towards the viewer.
+    const maxRelief = clampDepth(Number(reliefDepthInput.value));
+    let reliefSource = null;
+    if (relief.value === 'bright') reliefSource = brightness;
+    if (relief.value === 'dark') reliefSource = brightness.map((v) => 1 - v);
+    if (relief.value === 'depth' && depthImage) reliefSource = depthImageBrightness(width, height);
+    const reliefHeights = reliefSource && Uint8Array.from(reliefSource, (v) => Math.round(v * maxRelief));
+
+    const shape = voxelize(width, height, (x, y) => pixels[y * width + x], getAngles(), solid.checked, {
+        type: shapeType.value,
+        wrap: Number($('wrap').value),
+        inside: $('inside').checked,
+        thickness: clampDepth(Number(thicknessInput.value)),
+        reliefAt: reliefHeights && ((x, y) => reliefHeights[y * width + x]),
+        maxRelief
+    });
     current = { shape, blockNames, blockColors };
 
     const count = shape.hits.length / 4;
+    const radius = Number.isFinite(shape.radius) ? ` · radius ${Math.round(shape.radius)}` : '';
     stats.textContent = count
-        ? `${shape.sizeX} × ${shape.sizeY} × ${shape.sizeZ} (W × H × L) · ${count.toLocaleString()} blocks · ${finalBlocks().names.length} block types`
+        ? `${shape.sizeX} × ${shape.sizeY} × ${shape.sizeZ} (W × H × L)${radius} · ${count.toLocaleString()} blocks · ${finalBlocks().names.length} block types`
         : 'Nothing to build — the picture is fully transparent.';
     renderMaterials();
     render3d();
@@ -474,10 +570,6 @@ function render3d() {
         const scale = (Math.min(W, H) * 0.46) / radius;
         const half = Math.max(1, Math.ceil(scale * 0.55));
         const depth = new Float32Array(W * H).fill(Infinity);
-        // Light from above and the camera side so the faces of angled pictures read clearly.
-        const m = rotationMatrix(getAngles());
-        const n = [m[2], m[5], m[8]];
-        const shade = 0.6 + 0.4 * Math.abs(n[1] * 0.8 + (n[0] * sy + n[2] * cy) * 0.6);
 
         for (let i = 0; i < hits.length; i += 4) {
             const x = hits[i] - sizeX / 2 + 0.5;
@@ -500,11 +592,25 @@ function render3d() {
                     const k = py * W + qx;
                     if (d >= depth[k]) continue;
                     depth[k] = d;
-                    px[k * 4] = r * shade;
-                    px[k * 4 + 1] = g * shade;
-                    px[k * 4 + 2] = b * shade;
+                    px[k * 4] = r;
+                    px[k * 4 + 1] = g;
+                    px[k * 4 + 2] = b;
                 }
             }
+        }
+
+        // Shade by depth so curves and relief read as 3D: further parts are a
+        // little darker, and a step away from the viewer casts a soft edge.
+        for (let k = 0; k < W * H; k++) {
+            if (depth[k] === Infinity) continue;
+            let shade = 1 - 0.3 * (depth[k] + radius) / (2 * radius);
+            const above = k - W - 1;
+            if (above >= 0 && depth[above] !== Infinity) {
+                shade *= Math.max(0.6, Math.min(1.15, 1 - (depth[k] - depth[above]) * 0.35));
+            }
+            px[k * 4] *= shade;
+            px[k * 4 + 1] *= shade;
+            px[k * 4 + 2] *= shade;
         }
     }
     previewCtx.putImageData(img, 0, 0);
@@ -568,4 +674,5 @@ $('generate').addEventListener('click', async () => {
 });
 
 renderBlockPicker();
+updateShapeControls();
 render3d();

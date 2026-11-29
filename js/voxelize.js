@@ -1,15 +1,23 @@
-// Places a flat picture into 3D block space at any orientation.
+// Places a picture into 3D block space as a shape, at any orientation.
 //
-// The picture starts upright in the X/Y plane, facing south (+Z), so someone
-// standing south of it looking north sees it the right way round.
-// Then it is rotated by:
+// The picture starts upright, facing south (+Z), so someone standing south of
+// it looking north sees it the right way round. Its middle sits at 0,0,0.
+// It can be:
+//   flat     - a plain wall
+//   cylinder - wrapped around a vertical tower (or the inside of a curved wall)
+//   sphere   - wrapped onto a ball (or the inside of a dome)
+// and it can be made thick (extruded backwards) or carved in relief (each
+// pixel pushed towards the viewer by its own height).
+//
+// Then the whole shape is rotated by:
 //   spin - turns the picture within its own plane (around Z)
 //   tilt - leans the top away from the viewer (around X); 90 = lying flat, top pointing north
 //   turn - turns the whole thing around the vertical axis (around Y)
 //
-// Every block in the bounding box is mapped back into picture space; blocks
-// whose centre lies within the picture's slab get that pixel's colour. This
-// inverse mapping means rotated pictures never end up with missing pixels.
+// Every candidate block is mapped back into picture space (u across, v up, w
+// out of the picture); blocks whose centre lies within the picture's surface
+// get that pixel's colour. This inverse mapping means rotated and curved
+// pictures never end up with missing pixels.
 
 const EPS = 1e-6;
 const rad = (deg) => deg * Math.PI / 180;
@@ -35,66 +43,180 @@ export function rotationMatrix({ tilt, turn, spin }) {
     return multiply(ry, multiply(rx, rz)).map(snap);
 }
 
+// The maths for one shape: picture space <-> unrotated block space.
+function makeSurface(type, width, wrap, inside) {
+    if (type === 'flat') {
+        return {
+            radius: Infinity,
+            toPicture: (q, out) => {
+                out[0] = q[0]; out[1] = q[1]; out[2] = q[2];
+                out[3] = 0; out[4] = 0; out[5] = 1;
+            },
+            fromPicture: (u, v, w) => [u, v, w],
+            // w along a line is linear, so the line is inside for one stretch.
+            span: (o, e, wLo, wHi) => {
+                if (Math.abs(e[2]) < 1e-12) return o[2] >= wLo && o[2] <= wHi ? [-Infinity, Infinity] : null;
+                const t1 = (wLo - o[2]) / e[2];
+                const t2 = (wHi - o[2]) / e[2];
+                return [Math.min(t1, t2), Math.max(t1, t2)];
+            }
+        };
+    }
+
+    // The picture's width covers `wrap` degrees of the circle.
+    const R = width / rad(Math.max(1, Math.min(360, wrap)));
+    // Outside: centre behind the picture, picture faces away from it.
+    // Inside: centre in front, picture faces towards it.
+    const sign = inside ? -1 : 1;
+    const cz = -sign * R;
+    const sphere = type === 'sphere';
+
+    return {
+        radius: R,
+        toPicture: (q, out) => {
+            const dx = q[0];
+            const dy = sphere ? q[1] : 0;
+            const dz = q[2] - cz;
+            const r = Math.hypot(dx, dy, dz) || EPS;
+            out[0] = R * Math.atan2(dx, sign * dz);
+            out[1] = sphere ? R * Math.asin(dy / r) : q[1];
+            out[2] = sign * (r - R);
+            out[3] = dx / r; out[4] = dy / r; out[5] = dz / r;
+        },
+        fromPicture: (u, v, w) => {
+            const r = R + sign * w;
+            const lon = u / R;
+            const lat = sphere ? Math.max(-Math.PI / 2, Math.min(Math.PI / 2, v / R)) : 0;
+            return [
+                r * Math.cos(lat) * Math.sin(lon),
+                sphere ? r * Math.sin(lat) : v,
+                cz + sign * r * Math.cos(lat) * Math.cos(lon)
+            ];
+        },
+        // Distance from the centre (or the axis) along a line is a quadratic,
+        // so the line crosses the shell in up to two stretches. Returns the
+        // outer stretch plus the hollow middle to skip.
+        span: (o, e, wLo, wHi) => {
+            const radii = [R + sign * wLo, R + sign * wHi];
+            const rOut = Math.max(...radii);
+            const rIn = Math.max(0, Math.min(...radii));
+            const oz = o[2] - cz;
+            const oy = sphere ? o[1] : 0;
+            const ey = sphere ? e[1] : 0;
+            const A = e[0] * e[0] + ey * ey + e[2] * e[2];
+            const B = 2 * (o[0] * e[0] + oy * ey + oz * e[2]);
+            const C = o[0] * o[0] + oy * oy + oz * oz;
+            const roots = (r) => {
+                if (A < 1e-12) return C <= r * r ? [-Infinity, Infinity] : null;
+                const disc = B * B - 4 * A * (C - r * r);
+                if (disc < 0) return null;
+                const s = Math.sqrt(disc);
+                return [(-B - s) / (2 * A), (-B + s) / (2 * A)];
+            };
+            const outer = roots(rOut);
+            if (!outer) return null;
+            const hollow = rIn > 0 ? roots(rIn) : null;
+            return hollow ? [...outer, ...hollow] : outer;
+        }
+    };
+}
+
 /**
  * @param {number} width   picture width in pixels (= blocks)
  * @param {number} height  picture height in pixels
  * @param {(px: number, py: number) => number} pixelAt  palette index at a pixel, or -1 for empty
  * @param {{tilt:number, turn:number, spin:number}} angles  degrees
- * @param {boolean} solid  thicken diagonal pictures so there are no see-through gaps
- * @returns {{sizeX:number, sizeY:number, sizeZ:number, hits: Int32Array}} filled blocks as
- *          flat [x, y, z, paletteIndex, ...] quadruples; everything else is air
+ * @param {boolean} solid  thicken diagonal surfaces so there are no see-through gaps
+ * @param {object} [shape]
+ * @param {'flat'|'cylinder'|'sphere'} [shape.type]
+ * @param {number} [shape.wrap]       degrees of the circle the picture's width covers
+ * @param {boolean} [shape.inside]    picture on the inside of the curve
+ * @param {number} [shape.thickness]  blocks deep, extruded backwards
+ * @param {(px: number, py: number) => number} [shape.reliefAt]  blocks a pixel sticks out
+ * @param {number} [shape.maxRelief]  largest value reliefAt can return
+ * @returns {{sizeX:number, sizeY:number, sizeZ:number, hits: Int32Array, radius:number}}
+ *          filled blocks as flat [x, y, z, paletteIndex, ...] quadruples; everything else is air
  */
-export function voxelize(width, height, pixelAt, angles, solid) {
+export function voxelize(width, height, pixelAt, angles, solid, shape = {}) {
+    const {
+        type = 'flat', wrap = 180, inside = false,
+        thickness = 1, reliefAt = null, maxRelief = 0
+    } = shape;
     const m = rotationMatrix(angles);
-    const normal = [m[2], m[5], m[8]];
-    const thickness = solid
-        ? Math.abs(normal[0]) + Math.abs(normal[1]) + Math.abs(normal[2])
-        : Math.max(Math.abs(normal[0]), Math.abs(normal[1]), Math.abs(normal[2]));
-    const half = thickness / 2;
+    const surface = makeSurface(type, width, wrap, inside);
+    const fullWrap = type !== 'flat' && wrap >= 360;
+    // Depth of the picture, before allowing for the surface's own thickness.
+    const wBack = -(Math.max(1, thickness) - 1);
+    const wFront = reliefAt ? maxRelief : 0;
 
-    // Bounding box of the rotated picture (plus slab thickness).
+    // Bounding box: sample the shape's outline and rotate it.
     const min = [Infinity, Infinity, Infinity];
     const max = [-Infinity, -Infinity, -Infinity];
-    for (const [u, v] of [[-width / 2, -height / 2], [width / 2, -height / 2], [-width / 2, height / 2], [width / 2, height / 2]]) {
-        for (const w of [-half, half]) {
-            for (let i = 0; i < 3; i++) {
-                const p = m[i * 3] * u + m[i * 3 + 1] * v + m[i * 3 + 2] * w;
-                min[i] = Math.min(min[i], p);
-                max[i] = Math.max(max[i], p);
+    const steps = type === 'flat' ? 1 : 64;
+    for (let i = 0; i <= steps; i++) {
+        for (let j = 0; j <= steps; j++) {
+            for (const w of [wBack - 1, wFront + 1]) {
+                const q = surface.fromPicture(-width / 2 + width * i / steps, -height / 2 + height * j / steps, w);
+                for (let k = 0; k < 3; k++) {
+                    const p = m[k * 3] * q[0] + m[k * 3 + 1] * q[1] + m[k * 3 + 2] * q[2];
+                    min[k] = Math.min(min[k], p);
+                    max[k] = Math.max(max[k], p);
+                }
             }
         }
     }
-    const lo = min.map((v) => Math.floor(v) - 1);
-    const hi = max.map((v) => Math.ceil(v) + 1);
+    const lo = min.map((v) => Math.floor(v) - 2);
+    const hi = max.map((v) => Math.ceil(v) + 2);
 
-    // Walk the two axes the picture spreads across, and for each one solve
-    // for the few blocks along the remaining axis that fall inside the slab.
-    // This keeps the work proportional to the picture's area, not the box volume.
-    const d = [0, 1, 2].reduce((best, i) => Math.abs(normal[i]) > Math.abs(normal[best]) ? i : best, 0);
+    // Walk lines of blocks along the box's longest side. For each line, work
+    // out where it passes through the shape and only test those blocks, so the
+    // work stays proportional to the number of blocks, not the box volume.
+    const extent = [0, 1, 2].map((i) => hi[i] - lo[i]);
+    const d = [0, 1, 2].reduce((best, i) => extent[i] > extent[best] ? i : best, 0);
     const [a, b] = [0, 1, 2].filter((i) => i !== d);
+    // Direction of the line in unrotated space (the inverse rotation is the transpose).
+    const e = [m[d * 3], m[d * 3 + 1], m[d * 3 + 2]];
+
     const hits = [];
     const tightMin = [Infinity, Infinity, Infinity];
     const tightMax = [-Infinity, -Infinity, -Infinity];
     const p = [0, 0, 0];
+    const q = [0, 0, 0];
+    const o = [0, 0, 0];
+    const pic = new Float64Array(6);
     for (p[a] = lo[a]; p[a] <= hi[a]; p[a]++) {
         for (p[b] = lo[b]; p[b] <= hi[b]; p[b]++) {
-            const rest = normal[a] * p[a] + normal[b] * p[b];
-            const c1 = (-half - rest) / normal[d];
-            const c2 = (half - rest) / normal[d];
-            const cEnd = Math.ceil(Math.max(c1, c2)) + 1;
-            for (p[d] = Math.floor(Math.min(c1, c2)) - 1; p[d] <= cEnd; p[d]++) {
-                const [x, y, z] = p;
-                // Inverse rotation (transpose) takes the block centre into picture space.
-                const w = m[2] * x + m[5] * y + m[8] * z;
-                if (w < -half - EPS || w >= half - EPS) continue;
-                const u = m[0] * x + m[3] * y + m[6] * z;
-                const v = m[1] * x + m[4] * y + m[7] * z;
-                const px = Math.floor(u + width / 2 + EPS);
-                const py = Math.floor(height / 2 - v + EPS);
+            for (let i = 0; i < 3; i++) o[i] = m[a * 3 + i] * p[a] + m[b * 3 + i] * p[b];
+            const span = surface.span(o, e, wBack - 1, wFront + 1);
+            if (!span) continue;
+            const start = Math.max(lo[d], Math.floor(span[0]) - 1);
+            const end = Math.min(hi[d], Math.ceil(span[1]) + 1);
+            const [skipFrom, skipTo] = span.length > 2 ? [span[2] + 1, span[3] - 1] : [Infinity, -Infinity];
+            for (p[d] = start; p[d] <= end; p[d]++) {
+                if (p[d] > skipFrom && p[d] < skipTo) {
+                    p[d] = Math.floor(skipTo);
+                    continue;
+                }
+                for (let i = 0; i < 3; i++) q[i] = o[i] + e[i] * p[d];
+                surface.toPicture(q, pic);
+                let px = Math.floor(pic[0] + width / 2 + EPS);
+                // A full wrap joins up at the back: the seam belongs to the first column.
+                if (fullWrap) px = ((px % width) + width) % width;
+                const py = Math.floor(height / 2 - pic[1] + EPS);
                 if (px < 0 || px >= width || py < 0 || py >= height) continue;
+                // How thick the surface must be here to leave no gaps, from
+                // its facing direction in block space.
+                const n0 = Math.abs(m[0] * pic[3] + m[1] * pic[4] + m[2] * pic[5]);
+                const n1 = Math.abs(m[3] * pic[3] + m[4] * pic[4] + m[5] * pic[5]);
+                const n2 = Math.abs(m[6] * pic[3] + m[7] * pic[4] + m[8] * pic[5]);
+                const half = (solid ? n0 + n1 + n2 : Math.max(n0, n1, n2)) / 2;
+                const w = pic[2];
+                if (w < wBack - half - EPS) continue;
+                const front = reliefAt ? reliefAt(px, py) : 0;
+                if (w >= front + half - EPS) continue;
                 const id = pixelAt(px, py);
                 if (id < 0) continue;
-                hits.push(x, y, z, id);
+                hits.push(p[0], p[1], p[2], id);
                 for (let i = 0; i < 3; i++) {
                     if (p[i] < tightMin[i]) tightMin[i] = p[i];
                     if (p[i] > tightMax[i]) tightMax[i] = p[i];
@@ -104,7 +226,7 @@ export function voxelize(width, height, pixelAt, angles, solid) {
     }
 
     if (!hits.length) {
-        return { sizeX: 0, sizeY: 0, sizeZ: 0, hits: new Int32Array(0) };
+        return { sizeX: 0, sizeY: 0, sizeZ: 0, hits: new Int32Array(0), radius: surface.radius };
     }
 
     // Shift so the box starts at 0,0,0.
@@ -118,6 +240,7 @@ export function voxelize(width, height, pixelAt, angles, solid) {
         sizeX: tightMax[0] - tightMin[0] + 1,
         sizeY: tightMax[1] - tightMin[1] + 1,
         sizeZ: tightMax[2] - tightMin[2] + 1,
-        hits: out
+        hits: out,
+        radius: surface.radius
     };
 }
