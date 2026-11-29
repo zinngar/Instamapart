@@ -51,6 +51,8 @@
                     <option value="wool">Wool Only</option>
                     <option value="concrete">Concrete Only</option>
                     <option value="no_expensive">No Expensive Blocks</option>
+                    <option value="glass">Stained Glass (windows)</option>
+                    <option value="glass_panes">Stained Glass Panes (thin windows)</option>
                     <option value="custom">Custom (my picks)</option>
                 </select>
                 <details id="blockPicker">
@@ -71,7 +73,15 @@
                     <option value="flat">Flat</option>
                     <option value="cylinder">Curved: cylinder (tower or curved wall)</option>
                     <option value="sphere">Curved: sphere (ball or dome)</option>
+                    <option value="wave">Flag (wavy)</option>
                 </select>
+                <div id="waveOptions" hidden>
+                    <div class="row">
+                        <label>Ripple <input type="number" id="waveHeight" min="0" max="32" value="4"> blocks</label>
+                        <label>Waves <input type="number" id="waves" min="0.5" max="4" step="0.5" value="1.5"></label>
+                        <label><input type="checkbox" id="flagPole" checked> Flag pole</label>
+                    </div>
+                </div>
                 <div id="curveOptions" hidden>
                     <div class="slider">
                         <label for="wrap">Wrap around</label>
@@ -82,6 +92,7 @@
                 </div>
                 <div class="row">
                     <label>Thickness <input type="number" id="thickness" min="1" max="32" value="1"> blocks</label>
+                    <label><input type="checkbox" id="doubleSided"> Double-sided (reads the right way from both sides, needs 2+ thick)</label>
                 </div>
                 <div class="row">
                     <label for="relief">Relief:</label>

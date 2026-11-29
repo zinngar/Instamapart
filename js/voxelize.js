@@ -6,8 +6,11 @@
 //   flat     - a plain wall
 //   cylinder - wrapped around a vertical tower (or the inside of a curved wall)
 //   sphere   - wrapped onto a ball (or the inside of a dome)
+//   wave     - rippled like a flag, still at the left edge (the pole side)
 // and it can be made thick (extruded backwards) or carved in relief (each
-// pixel pushed towards the viewer by its own height).
+// pixel pushed towards the viewer by its own height). Thick pictures can be
+// double-sided: the back half shows the picture mirrored, so it reads the
+// right way round from behind too.
 //
 // Then the whole shape is rotated by:
 //   spin - turns the picture within its own plane (around Z)
@@ -44,7 +47,36 @@ export function rotationMatrix({ tilt, turn, spin }) {
 }
 
 // The maths for one shape: picture space <-> unrotated block space.
-function makeSurface(type, width, wrap, inside) {
+function makeSurface(type, width, wrap, inside, waveHeight, waves) {
+    if (type === 'wave') {
+        // Sideways offset grows from the pole so that edge stays put.
+        const k = 2 * Math.PI * waves;
+        const along = (u) => Math.max(0, Math.min(1, (u + width / 2) / width));
+        const offset = (u) => { const s = along(u); return waveHeight * s * Math.sin(k * s); };
+        const slope = (u) => { const s = along(u); return waveHeight / width * (Math.sin(k * s) + s * k * Math.cos(k * s)); };
+        // Steepest the ripple gets, to know how far a line can be from the surface.
+        const stretch = Math.hypot(waveHeight / width * (1 + k), 1);
+        return {
+            radius: Infinity,
+            toPicture: (q, out) => {
+                const g = slope(q[0]);
+                const len = Math.hypot(g, 1);
+                // Depth is measured square-on to the cloth, not straight back.
+                out[0] = q[0]; out[1] = q[1]; out[2] = (q[2] - offset(q[0])) / len;
+                out[3] = -g / len; out[4] = 0; out[5] = 1 / len;
+            },
+            fromPicture: (u, v, w) => [u, v, w + offset(u)],
+            span: (o, e, wLo, wHi) => {
+                const lo = Math.min(wLo, wLo * stretch) - waveHeight;
+                const hi = Math.max(wHi, wHi * stretch) + waveHeight;
+                if (Math.abs(e[2]) < 1e-12) return o[2] >= lo && o[2] <= hi ? [-Infinity, Infinity] : null;
+                const t1 = (lo - o[2]) / e[2];
+                const t2 = (hi - o[2]) / e[2];
+                return [Math.min(t1, t2), Math.max(t1, t2)];
+            }
+        };
+    }
+
     if (type === 'flat') {
         return {
             radius: Infinity,
@@ -128,22 +160,27 @@ function makeSurface(type, width, wrap, inside) {
  * @param {{tilt:number, turn:number, spin:number}} angles  degrees
  * @param {boolean} solid  thicken diagonal surfaces so there are no see-through gaps
  * @param {object} [shape]
- * @param {'flat'|'cylinder'|'sphere'} [shape.type]
+ * @param {'flat'|'cylinder'|'sphere'|'wave'} [shape.type]
  * @param {number} [shape.wrap]       degrees of the circle the picture's width covers
  * @param {boolean} [shape.inside]    picture on the inside of the curve
  * @param {number} [shape.thickness]  blocks deep, extruded backwards
  * @param {(px: number, py: number) => number} [shape.reliefAt]  blocks a pixel sticks out
  * @param {number} [shape.maxRelief]  largest value reliefAt can return
+ * @param {number} [shape.waveHeight] how far a wave ripples, in blocks
+ * @param {number} [shape.waves]      how many ripples across the picture
+ * @param {(px: number, py: number) => number} [shape.backAt]  colour for the back half of a
+ *        thick picture (usually the mirrored pixel), so it reads correctly from behind
  * @returns {{sizeX:number, sizeY:number, sizeZ:number, hits: Int32Array, radius:number}}
  *          filled blocks as flat [x, y, z, paletteIndex, ...] quadruples; everything else is air
  */
 export function voxelize(width, height, pixelAt, angles, solid, shape = {}) {
     const {
         type = 'flat', wrap = 180, inside = false,
-        thickness = 1, reliefAt = null, maxRelief = 0
+        thickness = 1, reliefAt = null, maxRelief = 0,
+        waveHeight = 4, waves = 1.5, backAt = null
     } = shape;
     const m = rotationMatrix(angles);
-    const surface = makeSurface(type, width, wrap, inside);
+    const surface = makeSurface(type, width, wrap, inside, waveHeight, waves);
     const fullWrap = type !== 'flat' && wrap >= 360;
     // Depth of the picture, before allowing for the surface's own thickness.
     const wBack = -(Math.max(1, thickness) - 1);
@@ -214,8 +251,13 @@ export function voxelize(width, height, pixelAt, angles, solid, shape = {}) {
                 if (w < wBack - half - EPS) continue;
                 const front = reliefAt ? reliefAt(px, py) : 0;
                 if (w >= front + half - EPS) continue;
-                const id = pixelAt(px, py);
+                let id = pixelAt(px, py);
                 if (id < 0) continue;
+                // Back half of a double-sided picture: same outline, mirrored colours.
+                if (backAt && w < wBack / 2 - EPS) {
+                    const back = backAt(px, py);
+                    if (back >= 0) id = back;
+                }
                 hits.push(p[0], p[1], p[2], id);
                 for (let i = 0; i < 3; i++) {
                     if (p[i] < tightMin[i]) tightMin[i] = p[i];

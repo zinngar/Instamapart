@@ -46,6 +46,32 @@ const woolColorToBlockId = {
     "25,22,22": "minecraft:black_wool"
 };
 
+// Approximate colours, as they look with light shining through.
+const glassColorToBlockId = {
+    "255,255,255": "minecraft:white_stained_glass",
+    "216,127,51": "minecraft:orange_stained_glass",
+    "178,76,216": "minecraft:magenta_stained_glass",
+    "102,153,216": "minecraft:light_blue_stained_glass",
+    "229,229,51": "minecraft:yellow_stained_glass",
+    "127,204,25": "minecraft:lime_stained_glass",
+    "242,127,165": "minecraft:pink_stained_glass",
+    "76,76,76": "minecraft:gray_stained_glass",
+    "153,153,153": "minecraft:light_gray_stained_glass",
+    "76,127,153": "minecraft:cyan_stained_glass",
+    "127,63,178": "minecraft:purple_stained_glass",
+    "51,76,178": "minecraft:blue_stained_glass",
+    "102,76,51": "minecraft:brown_stained_glass",
+    "102,127,51": "minecraft:green_stained_glass",
+    "153,51,51": "minecraft:red_stained_glass",
+    "25,25,25": "minecraft:black_stained_glass"
+};
+
+// Panes look the same as the glass. The colour keys get a marker so they
+// don't clash with the glass blocks.
+const paneColorToBlockId = Object.fromEntries(
+    Object.entries(glassColorToBlockId).map(([rgb, id]) => [`${rgb},pane`, `${id}_pane`])
+);
+
 const concreteColorToBlockId = Object.fromEntries(
     Object.entries(colorToBlockId).filter(([, blockId]) => blockId.includes('concrete'))
 );
@@ -92,12 +118,18 @@ const palettePresets = {
     all: colorToBlockId,
     wool: woolColorToBlockId,
     concrete: concreteColorToBlockId,
-    no_expensive: noExpensiveColorToBlockId
+    no_expensive: noExpensiveColorToBlockId,
+    glass: glassColorToBlockId,
+    glass_panes: paneColorToBlockId
 };
 
-const allBlocks = [...Object.entries(colorToBlockId), ...Object.entries(woolColorToBlockId)]
-    .map(([rgb, id]) => ({ id, color: rgb.split(',').map(Number) }));
+const allBlocks = [colorToBlockId, woolColorToBlockId, glassColorToBlockId, paneColorToBlockId]
+    .flatMap(Object.entries)
+    .map(([rgb, id]) => ({ id, color: rgb.split(',').slice(0, 3).map(Number) }));
 const blockById = new Map(allBlocks.map((block) => [block.id, block]));
+// Not used for matching colours, only for flag poles. It can be swapped like any block.
+const POLE_BLOCK = { id: 'minecraft:oak_fence', color: [162, 130, 78] };
+blockById.set(POLE_BLOCK.id, POLE_BLOCK);
 
 // Blocks the image may be matched to.
 let enabledBlocks = new Set(Object.values(colorToBlockId));
@@ -296,7 +328,8 @@ let depthImage = null;
 const clampDepth = (v) => Math.max(1, Math.min(MAX_DEPTH, Math.round(v) || 1));
 
 function updateShapeControls() {
-    $('curveOptions').hidden = shapeType.value === 'flat';
+    $('curveOptions').hidden = !['cylinder', 'sphere'].includes(shapeType.value);
+    $('waveOptions').hidden = shapeType.value !== 'wave';
     $('reliefDepthLabel').hidden = relief.value === 'none';
     $('depthButton').hidden = relief.value !== 'depth';
     $('shapeHint').textContent = relief.value === 'depth'
@@ -321,9 +354,18 @@ for (const el of [shapeType, relief]) {
         schedulePreview();
     });
 }
-for (const el of [$('inside'), thicknessInput, reliefDepthInput]) {
+for (const el of [$('inside'), thicknessInput, reliefDepthInput, $('waveHeight'), $('waves'), $('flagPole')]) {
     el.addEventListener('change', schedulePreview);
 }
+
+// Double-sided needs a back layer to put the mirrored picture on.
+$('doubleSided').addEventListener('change', () => {
+    if ($('doubleSided').checked && clampDepth(Number(thicknessInput.value)) < 2) thicknessInput.value = 2;
+    schedulePreview();
+});
+thicknessInput.addEventListener('change', () => {
+    if (clampDepth(Number(thicknessInput.value)) < 2) $('doubleSided').checked = false;
+});
 
 $('depthLoader').addEventListener('change', (e) => {
     const file = e.target.files[0];
@@ -439,13 +481,34 @@ function updatePreview() {
     if (relief.value === 'depth' && depthImage) reliefSource = depthImageBrightness(width, height);
     const reliefHeights = reliefSource && Uint8Array.from(reliefSource, (v) => Math.round(v * maxRelief));
 
-    const shape = voxelize(width, height, (x, y) => pixels[y * width + x], getAngles(), solid.checked, {
+    // A flag pole is an extra column on the left, running twice the flag's height.
+    const pole = shapeType.value === 'wave' && $('flagPole').checked;
+    let poleIndex = -1;
+    if (pole) {
+        poleIndex = blockNames.length;
+        blockNames.push(POLE_BLOCK.id);
+        blockColors.push(blockById.get(swaps.get(POLE_BLOCK.id))?.color ?? POLE_BLOCK.color);
+    }
+    const left = pole ? 1 : 0;
+    const gridWidth = width + left;
+    const gridHeight = pole ? height * 2 : height;
+    const pixelAt = (x, y) => {
+        if (x < left) return poleIndex;
+        return y < height ? pixels[y * width + x - left] : -1;
+    };
+    // The back of a double-sided picture shows it mirrored, but the pole stays put.
+    const backAt = (x, y) => x < left ? poleIndex : pixelAt(gridWidth - 1 - (x - left), y);
+
+    const shape = voxelize(gridWidth, gridHeight, pixelAt, getAngles(), solid.checked, {
         type: shapeType.value,
         wrap: Number($('wrap').value),
         inside: $('inside').checked,
         thickness: clampDepth(Number(thicknessInput.value)),
-        reliefAt: reliefHeights && ((x, y) => reliefHeights[y * width + x]),
-        maxRelief
+        reliefAt: reliefHeights && ((x, y) => x < left || y >= height ? 0 : reliefHeights[y * width + x - left]),
+        maxRelief,
+        waveHeight: Math.max(0, Math.min(MAX_DEPTH, Number($('waveHeight').value) || 0)),
+        waves: Math.max(0.5, Math.min(4, Number($('waves').value) || 1.5)),
+        backAt: $('doubleSided').checked ? backAt : null
     });
     current = { shape, blockNames, blockColors };
 
@@ -507,6 +570,8 @@ function renderMaterials() {
             remove.type = 'button';
             remove.className = 'small';
             remove.textContent = "Don't use";
+            // The flag pole isn't matched from the picture, so it can only be swapped.
+            remove.hidden = name === POLE_BLOCK.id;
             remove.addEventListener('click', () => {
                 enabledBlocks.delete(name);
                 blockPalette.value = 'custom';

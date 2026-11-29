@@ -10,10 +10,12 @@ Turn any image into a [Litematica](https://www.curseforge.com/minecraft/mc-mods/
 
 1.  **Upload an Image.** You'll see a preview of the picture in blocks and a 3D preview you can drag to look around.
 2.  **Pick a Size.** Use a map preset (1x1 to 4x4 maps) or type any width and height in blocks, up to 512. Leave "Keep image shape" checked to keep the image's proportions.
-3.  **Pick Blocks.** Choose a block palette, or switch individual blocks on and off under "Choose which blocks to use". Transparent pixels become air, which is handy for cut-out shapes.
+3.  **Pick Blocks.** Choose a block palette, or switch individual blocks on and off under "Choose which blocks to use". For windows, pick **Stained Glass** or **Stained Glass Panes**. Panes are thin, so they suit upright pictures, and their sides are joined up automatically in the schematic. Transparent pixels become air, which is handy for cut-out shapes.
 4.  **Pick a Shape.**
     - **Flat**, **Curved: cylinder** (a tower, or a curved wall with "inside" on) or **Curved: sphere** (a ball, or a dome with "inside" on). "Wrap around" sets how much of the circle the picture covers, and 360° goes all the way round.
+    - **Flag (wavy)** ripples the picture like cloth in the wind. Set how far it ripples and how many waves, and add a flag pole (oak fence by default, which you can swap like any block).
     - **Thickness** makes the picture a solid slab several blocks deep, good for cut-out signs and logos.
+    - **Double-sided** shows the picture mirrored on the back layer, so it reads the right way round from both sides. It needs a thickness of 2 or more.
     - **Relief** pushes parts of the picture out towards you, like a carving: bright parts, dark parts, or a greyscale depth image you upload (white sticks out the most).
 5.  **Pick an Angle.** Choose a preset (flat, upright facing any direction, ceiling) or set your own angle:
     - **Tilt back**: leans the top of the picture away from you. 90° is lying flat with the top pointing north.
