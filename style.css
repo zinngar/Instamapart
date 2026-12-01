@@ -1,3 +1,8 @@
+/* Hidden things stay hidden even when a class gives them a display. */
+[hidden] {
+    display: none !important;
+}
+
 body {
     font-family: sans-serif;
     display: flex;

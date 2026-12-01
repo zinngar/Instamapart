@@ -1,6 +1,7 @@
 import { colorToBlockId } from './color-to-block-id.js';
 import { voxelize } from './voxelize.js';
 import { buildLitematic } from './litematic.js';
+import { buildStatue, mannequinSkin, looksSlim } from './statue.js';
 
 const $ = (id) => document.getElementById(id);
 const imageLoader = $('imageLoader');
@@ -413,7 +414,17 @@ function schedulePreview() {
 }
 
 function updatePreview() {
+    if (mode.value === 'statue') {
+        updateStatue();
+        return;
+    }
     if (!originalImage) {
+        // Nothing to show yet (or a statue was showing before switching back).
+        current = null;
+        stats.textContent = '';
+        $('materialsBox').style.display = 'none';
+        canvas.width = 0;
+        render3d();
         return;
     }
 
@@ -435,15 +446,8 @@ function updatePreview() {
 
     const imageData = ctx.getImageData(0, 0, width, height);
     const data = imageData.data;
-    const colors = choices.map((block) => block.color);
-    // blockNames holds the blocks the image matched; blockColors how each one
-    // looks once any swap is applied (a typed-in block keeps the matched colour).
-    const blockNames = [];
-    const blockColors = [];
-    // Whether each block is see-through glass, for the previews.
-    const blockGlass = [];
-    const indexOfColor = new Map();
-    const nearestCache = new Map();
+    const matcher = createMatcher(choices);
+    const { blockNames, blockColors, blockGlass } = matcher;
     const pixels = new Int32Array(width * height);
     // Brightness of the original picture, for relief.
     const brightness = new Float32Array(width * height);
@@ -455,21 +459,7 @@ function updatePreview() {
             data[i + 3] = 0;
             continue;
         }
-        const key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
-        let c = nearestCache.get(key);
-        if (c === undefined) {
-            c = findClosestColor(data[i], data[i + 1], data[i + 2], colors);
-            nearestCache.set(key, c);
-        }
-        let idx = indexOfColor.get(c);
-        if (idx === undefined) {
-            idx = blockNames.length;
-            indexOfColor.set(c, idx);
-            const name = choices[c].id;
-            blockNames.push(name);
-            blockColors.push(blockById.get(swaps.get(name))?.color ?? colors[c]);
-            blockGlass.push(isGlass(swaps.get(name) ?? name));
-        }
+        const idx = matcher.match(data[i], data[i + 1], data[i + 2]);
         pixels[p] = idx;
         // Glass is shown lit from behind, like a window in daylight.
         const shown = blockGlass[idx] ? throughGlass(blockColors[idx], SKY) : blockColors[idx];
@@ -488,13 +478,7 @@ function updatePreview() {
 
     // A flag pole is an extra column on the left, running twice the flag's height.
     const pole = shapeType.value === 'wave' && $('flagPole').checked;
-    let poleIndex = -1;
-    if (pole) {
-        poleIndex = blockNames.length;
-        blockNames.push(POLE_BLOCK.id);
-        blockColors.push(blockById.get(swaps.get(POLE_BLOCK.id))?.color ?? POLE_BLOCK.color);
-        blockGlass.push(isGlass(swaps.get(POLE_BLOCK.id) ?? POLE_BLOCK.id));
-    }
+    const poleIndex = pole ? matcher.add(POLE_BLOCK.id, POLE_BLOCK.color) : -1;
     const left = pole ? 1 : 0;
     const gridWidth = width + left;
     const gridHeight = pole ? height * 2 : height;
@@ -525,6 +509,40 @@ function updatePreview() {
         : 'Nothing to build — the picture is fully transparent.';
     renderMaterials();
     render3d();
+}
+
+// Matches colours to the switched-on blocks, numbering each block the first
+// time it is used. blockNames holds the matched blocks; blockColors how each
+// one looks once any swap is applied (a typed-in block keeps the matched
+// colour); blockGlass whether it's see-through glass, for the previews.
+function createMatcher(choices) {
+    const colors = choices.map((block) => block.color);
+    const blockNames = [];
+    const blockColors = [];
+    const blockGlass = [];
+    const indexOfChoice = new Map();
+    const nearestCache = new Map();
+    const add = (name, color) => {
+        blockNames.push(name);
+        blockColors.push(blockById.get(swaps.get(name))?.color ?? color);
+        blockGlass.push(isGlass(swaps.get(name) ?? name));
+        return blockNames.length - 1;
+    };
+    const match = (r, g, b) => {
+        const key = (r << 16) | (g << 8) | b;
+        let c = nearestCache.get(key);
+        if (c === undefined) {
+            c = findClosestColor(r, g, b, colors);
+            nearestCache.set(key, c);
+        }
+        let idx = indexOfChoice.get(c);
+        if (idx === undefined) {
+            idx = add(choices[c].id, colors[c]);
+            indexOfChoice.set(c, idx);
+        }
+        return idx;
+    };
+    return { blockNames, blockColors, blockGlass, add, match };
 }
 
 function findClosestColor(r, g, b, colors) {
@@ -752,10 +770,156 @@ preview.addEventListener('pointermove', (e) => {
 });
 preview.addEventListener('pointerup', () => { drag = null; });
 
+// --- Player statue ---------------------------------------------------------------
+
+const mode = $('mode');
+let statueSkin = null;
+let statueName = 'statue';
+
+function updateStatueControls() {
+    const statue = mode.value === 'statue';
+    for (const el of document.querySelectorAll('.picture-only')) el.hidden = statue;
+    for (const el of document.querySelectorAll('.statue-only')) el.hidden = !statue;
+    $('canvasCaption').textContent = statue ? 'Skin' : 'Picture in blocks';
+    canvas.style.width = statue ? '192px' : '';
+    const armour = $('armour').value;
+    $('armourPieces').hidden = armour === 'none';
+    $('leatherColorLabel').hidden = armour !== 'leather';
+    $('weaponMaterialLabel').hidden = !['sword', 'axe', 'pickaxe'].includes($('weapon').value);
+}
+
+mode.addEventListener('change', () => {
+    updateStatueControls();
+    schedulePreview();
+});
+
+for (const id of ['armour', 'weapon']) {
+    $(id).addEventListener('change', () => {
+        updateStatueControls();
+        schedulePreview();
+    });
+}
+for (const id of ['slim', 'statueScale', 'hollow', 'pose', 'leatherColor', 'helmet', 'chestplate', 'leggings', 'boots', 'weaponMaterial', 'shield']) {
+    $(id).addEventListener('change', schedulePreview);
+}
+$('headTurn').addEventListener('input', () => {
+    $('headTurnValue').value = $('headTurn').value;
+    schedulePreview();
+});
+$('headTurnValue').addEventListener('input', () => {
+    $('headTurn').value = $('headTurnValue').value;
+    schedulePreview();
+});
+
+function useSkin(img, name) {
+    if (img.width !== 64 || (img.height !== 64 && img.height !== 32)) {
+        alert('That isn\'t a Minecraft skin. Skins are 64x64 (or old-style 64x32) PNG files.');
+        return;
+    }
+    const skinCanvas = document.createElement('canvas');
+    skinCanvas.width = img.width;
+    skinCanvas.height = img.height;
+    const skinCtx = skinCanvas.getContext('2d');
+    skinCtx.drawImage(img, 0, 0);
+    statueSkin = skinCtx.getImageData(0, 0, img.width, img.height);
+    statueName = name.replace(/[^\w-]+/g, '_') || 'statue';
+    $('slim').checked = looksSlim(statueSkin);
+    $('skinHint').textContent = `Using ${name}'s skin${$('slim').checked ? ' (slim arms)' : ''}.`;
+    schedulePreview();
+}
+
+$('skinLoader').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) {
+        return;
+    }
+    const img = new Image();
+    img.onload = () => {
+        useSkin(img, file.name.replace(/\.[^.]+$/, ''));
+        URL.revokeObjectURL(img.src);
+    };
+    img.onerror = () => {
+        alert('Failed to load the skin. Please choose a PNG skin file.');
+        URL.revokeObjectURL(img.src);
+    };
+    img.src = URL.createObjectURL(file);
+});
+
+// Skins by username come from mc-heads.net, which serves them to web pages.
+$('loadUsername').addEventListener('click', () => {
+    const name = $('username').value.trim();
+    if (!/^[A-Za-z0-9_]{1,16}$/.test(name)) {
+        alert('Minecraft usernames are 1 to 16 letters, numbers or underscores.');
+        return;
+    }
+    $('skinHint').textContent = `Loading ${name}'s skin...`;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => useSkin(img, name);
+    img.onerror = () => {
+        $('skinHint').textContent = `Couldn't load a skin for ${name}. Check the spelling, or upload the skin file instead.`;
+    };
+    img.src = `https://mc-heads.net/skin/${encodeURIComponent(name)}`;
+});
+$('username').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('loadUsername').click();
+});
+
+function updateStatue() {
+    const choices = allBlocks.filter((block) => enabledBlocks.has(block.id));
+    if (!choices.length) {
+        current = null;
+        stats.textContent = 'No blocks are switched on. Choose at least one block to use.';
+        $('materialsBox').style.display = 'none';
+        render3d();
+        return;
+    }
+
+    const skin = statueSkin ?? mannequinSkin();
+    canvas.width = skin.width;
+    canvas.height = skin.height;
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(skin.data), skin.width, skin.height), 0, 0);
+
+    const hex = $('leatherColor').value;
+    const model = buildStatue(skin, {
+        slim: $('slim').checked,
+        scale: Number($('statueScale').value),
+        pose: $('pose').value,
+        headTurn: Number($('headTurn').value) || 0,
+        armour: {
+            material: $('armour').value,
+            color: [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)),
+            helmet: $('helmet').checked,
+            chestplate: $('chestplate').checked,
+            leggings: $('leggings').checked,
+            boots: $('boots').checked
+        },
+        weapon: { type: $('weapon').value, material: $('weaponMaterial').value },
+        shield: $('shield').checked,
+        hollow: $('hollow').checked
+    }, getAngles());
+
+    const matcher = createMatcher(choices);
+    const hits = new Int32Array(model.voxels.length);
+    for (let i = 0; i < hits.length; i += 4) {
+        const rgb = model.voxels[i + 3];
+        hits[i] = model.voxels[i];
+        hits[i + 1] = model.voxels[i + 1];
+        hits[i + 2] = model.voxels[i + 2];
+        hits[i + 3] = matcher.match(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+    }
+    const shape = { sizeX: model.sizeX, sizeY: model.sizeY, sizeZ: model.sizeZ, hits, radius: Infinity };
+    current = { shape, blockNames: matcher.blockNames, blockColors: matcher.blockColors, blockGlass: matcher.blockGlass };
+
+    stats.textContent = `${shape.sizeX} × ${shape.sizeY} × ${shape.sizeZ} (W × H × L) · ${(hits.length / 4).toLocaleString()} blocks · ${finalBlocks().names.length} block types`;
+    renderMaterials();
+    render3d();
+}
+
 // --- Export -------------------------------------------------------------------
 
 $('generate').addEventListener('click', async () => {
-    if (!originalImage) {
+    if (mode.value === 'picture' && !originalImage) {
         alert('Upload an image first.');
         return;
     }
@@ -769,17 +933,19 @@ $('generate').addEventListener('click', async () => {
     const hits = current.shape.hits.slice();
     for (let i = 3; i < hits.length; i += 4) hits[i] = remap[hits[i]];
     const angles = getAngles();
+    const name = mode.value === 'statue' ? statueName : imageName;
     const bytes = await buildLitematic({ ...current.shape, hits }, names, {
-        name: imageName,
+        name,
         description: `Made with Instamapart. Tilt ${angles.tilt}°, turn ${angles.turn}°, spin ${angles.spin}°.`
     });
     const blob = new Blob([bytes], { type: 'application/octet-stream' });
     if (downloadLink.href) URL.revokeObjectURL(downloadLink.href);
     downloadLink.href = URL.createObjectURL(blob);
-    downloadLink.download = `${imageName}.litematic`;
+    downloadLink.download = `${name}.litematic`;
     downloadLink.style.display = 'inline-block';
 });
 
 renderBlockPicker();
 updateShapeControls();
+updateStatueControls();
 render3d();

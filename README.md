@@ -25,6 +25,19 @@ Turn any image into a [Litematica](https://www.curseforge.com/minecraft/mc-mods/
 6.  **Swap Blocks (optional).** "Blocks in this schematic" lists every block used with how many you need. Swap any of them for another block, including one you type in yourself (the closest colours are suggested first), or choose "Don't use" to rematch those pixels to your other blocks.
 7.  **Generate Litematic**, then download it. Put the file in `.minecraft/schematics` and load it with Litematica.
 
+## Player Statues
+
+Switch **Make** to **A player statue** to build a 3D statue of a Minecraft player instead of a picture.
+
+- **Skin:** upload a skin PNG, or type a username and press **Load skin** (skins come from [mc-heads.net](https://mc-heads.net)). Slim (Alex-style) arms are detected automatically, and a plain mannequin shows until a skin is loaded.
+- **Size:** 1 to 6 blocks per skin pixel (32 to 192 blocks tall). **Hollow inside** saves blocks on bigger statues.
+- **Pose:** standing, walking, waving, sword raised, victory, aiming a bow, zombie arms or sitting, plus a head-turn slider.
+- **Armour:** leather (any colour), chainmail, iron, gold, diamond or netherite, with each piece switched on or off.
+- **Weapon:** sword, axe, pickaxe, bow or trident in the right hand (tools in any material), and an optional shield on the left arm.
+- Use **Turn** under Angle to choose which way the statue faces. The block palette, swaps and materials list work the same as for pictures.
+
+The armour, weapon and shield looks are simple designs made for Instamapart, coloured by material.
+
 ## Running Locally
 
 This application uses modern JavaScript modules (`type="module"`), which are blocked by browser security policies when you open the `index.html` file directly from your computer (i.e., using a `file:///...` path). To make it work, you need to serve the files from a simple local web server.

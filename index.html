@@ -11,13 +11,20 @@
     <h1>Instamapart</h1>
     <p class="tagline">Image → Litematica schematic, at any size, any angle and in 3D shapes</p>
     <div class="container">
+        <div class="row">
+            <label for="mode">Make:</label>
+            <select id="mode">
+                <option value="picture">A picture</option>
+                <option value="statue">A player statue</option>
+            </select>
+        </div>
         <input type="file" id="imageLoader" name="imageLoader" accept="image/*" hidden>
-        <label for="imageLoader" id="uploadButton" class="button">Upload Image</label>
+        <label for="imageLoader" id="uploadButton" class="button picture-only">Upload Image</label>
 
         <div class="previews">
             <figure>
                 <canvas id="canvas"></canvas>
-                <figcaption>Picture in blocks</figcaption>
+                <figcaption id="canvasCaption">Picture in blocks</figcaption>
             </figure>
             <figure>
                 <canvas id="preview3d" width="420" height="420"></canvas>
@@ -26,7 +33,95 @@
         </div>
 
         <div id="settings">
-            <fieldset>
+            <fieldset id="statueSettings" class="statue-only" hidden>
+                <legend>Player statue</legend>
+                <div class="row">
+                    <input type="file" id="skinLoader" accept="image/png" hidden>
+                    <label for="skinLoader" class="small">Upload skin</label>
+                    <label>or username <input type="text" id="username" maxlength="16" placeholder="Notch" autocomplete="off"></label>
+                    <button type="button" id="loadUsername" class="small">Load skin</button>
+                </div>
+                <p class="hint" id="skinHint">Showing a plain mannequin until you load a skin.</p>
+                <div class="row">
+                    <label><input type="checkbox" id="slim"> Slim arms</label>
+                    <label>Size
+                        <select id="statueScale">
+                            <option value="1">1 block per pixel (32 tall)</option>
+                            <option value="2" selected>2 blocks per pixel (64 tall)</option>
+                            <option value="3">3 blocks per pixel (96 tall)</option>
+                            <option value="4">4 blocks per pixel (128 tall)</option>
+                            <option value="5">5 blocks per pixel (160 tall)</option>
+                            <option value="6">6 blocks per pixel (192 tall)</option>
+                        </select>
+                    </label>
+                    <label><input type="checkbox" id="hollow" checked> Hollow inside (saves blocks)</label>
+                </div>
+                <div class="row">
+                    <label>Pose
+                        <select id="pose">
+                            <option value="standing">Standing</option>
+                            <option value="walking">Walking</option>
+                            <option value="waving">Waving</option>
+                            <option value="attacking">Sword raised</option>
+                            <option value="victory">Victory (arms up)</option>
+                            <option value="aiming">Aiming a bow</option>
+                            <option value="zombie">Zombie arms</option>
+                            <option value="sitting">Sitting</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="slider">
+                    <label for="headTurn">Head turn</label>
+                    <input type="range" id="headTurn" min="-90" max="90" value="0">
+                    <input type="number" id="headTurnValue" min="-90" max="90" value="0">°
+                </div>
+                <div class="row">
+                    <label>Armour
+                        <select id="armour">
+                            <option value="none">None</option>
+                            <option value="leather">Leather</option>
+                            <option value="chainmail">Chainmail</option>
+                            <option value="iron">Iron</option>
+                            <option value="gold">Gold</option>
+                            <option value="diamond">Diamond</option>
+                            <option value="netherite">Netherite</option>
+                        </select>
+                    </label>
+                    <label id="leatherColorLabel" hidden>Colour <input type="color" id="leatherColor" value="#a06540"></label>
+                </div>
+                <div class="row" id="armourPieces" hidden>
+                    <label><input type="checkbox" id="helmet" checked> Helmet</label>
+                    <label><input type="checkbox" id="chestplate" checked> Chestplate</label>
+                    <label><input type="checkbox" id="leggings" checked> Leggings</label>
+                    <label><input type="checkbox" id="boots" checked> Boots</label>
+                </div>
+                <div class="row">
+                    <label>Weapon
+                        <select id="weapon">
+                            <option value="none">None</option>
+                            <option value="sword">Sword</option>
+                            <option value="axe">Axe</option>
+                            <option value="pickaxe">Pickaxe</option>
+                            <option value="bow">Bow</option>
+                            <option value="trident">Trident</option>
+                        </select>
+                    </label>
+                    <label id="weaponMaterialLabel" hidden>Made of
+                        <select id="weaponMaterial">
+                            <option value="wood">Wood</option>
+                            <option value="stone">Stone</option>
+                            <option value="iron" selected>Iron</option>
+                            <option value="gold">Gold</option>
+                            <option value="diamond">Diamond</option>
+                            <option value="netherite">Netherite</option>
+                        </select>
+                    </label>
+                    <label><input type="checkbox" id="shield"> Shield</label>
+                </div>
+                <p class="hint">Use "Turn" under Angle to choose which way the statue faces.</p>
+            </fieldset>
+
+            <fieldset class="picture-only">
                 <legend>Size</legend>
                 <label for="sizePreset">Preset:</label>
                 <select id="sizePreset">
@@ -66,7 +161,7 @@
                 <label class="row"><input type="checkbox" id="transparent" checked> Transparent pixels become air</label>
             </fieldset>
 
-            <fieldset>
+            <fieldset class="picture-only">
                 <legend>Shape</legend>
                 <label for="shapeType">Shape:</label>
                 <select id="shapeType">
