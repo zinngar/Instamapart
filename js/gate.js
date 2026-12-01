@@ -38,7 +38,7 @@ const GUARD_GAP = 2;
  * @param {boolean} options.battlements
  * @param {((x: number, yFromTop: number) => number) | null} options.pictureAt
  *        0xRRGGBB for a spot on the wall's front, or -1 to leave it plain
- * @param {{skin:object, statue:object, mirror:boolean} | null} options.guards
+ * @param {{skin:object, statue:object, mirror:boolean, facing:'out'|'each-other'} | null} options.guards
  * @returns {{sizeX:number, sizeY:number, sizeZ:number, voxels:Int32Array, names:string[], warning:string}}
  *          [x, y, z, value] quadruples: value >= 0 is a colour (0xRRGGBB) to
  *          match to blocks, value < 0 is the named block names[-value - 1]
@@ -100,15 +100,23 @@ export function buildGate(options) {
         }
     }
 
-    // Guards stand in front of the wall either side of the opening, facing out.
-    // The left guard is placed with its centre (between the feet) at guardX, so
-    // its inner hand is GUARD_GAP from the opening; the right guard is its
-    // mirror image across the middle of the wall (or the same statue moved over).
+    // Guards stand in front of the wall either side of the opening, facing out
+    // or turned to face each other across it. The left guard is placed with its
+    // centre (between the feet) at guardX; the right guard is its mirror image
+    // across the middle of the wall (or, facing out, the same statue moved over).
     if (guards) {
         const s = guards.statue.scale;
-        const guardX = Math.floor(cx - r) - GUARD_GAP - 8 * s;
+        const facing = guards.facing === 'each-other';
+        let guardX = Math.floor(cx - r) - GUARD_GAP - (facing ? 3 : 8) * s;
         let statueOptions = guards.statue;
-        if (guards.statue.pose === 'crossed') {
+        if (guards.statue.pose === 'crossed' && facing) {
+            // Facing each other, each guard holds its sword forward and up at
+            // the other; stand them so the tips just meet over the middle.
+            const joints = { rightArm: { pitch: 50 }, leftArm: { pitch: 15 } };
+            const tip = mainHandTip(guards.statue, joints);
+            if (tip) guardX = Math.ceil(cx - tip[2] * s);
+            statueOptions = { ...guards.statue, joints };
+        } else if (guards.statue.pose === 'crossed') {
             // Lean the upright sword in just far enough that its tip reaches
             // the middle (a touch past, so the two tips overlap and touch).
             const target = (cx - guardX) / s + 0.25;
@@ -127,12 +135,13 @@ export function buildGate(options) {
                 warning = 'The opening is too wide for the guards\' swords to meet. Make it narrower or the guards bigger.';
             }
         }
-        const statue = buildStatue(guards.skin, statueOptions, { tilt: 0, turn: 0, spin: 0 });
+        // Facing each other, the left guard turns to face east (+x), into the gateway.
+        const statue = buildStatue(guards.skin, statueOptions, { tilt: 0, turn: facing ? -90 : 0, spin: 0 });
         const { voxels, origin } = statue;
         const z0 = T + 1;
         const left = guardX - origin[0];
-        // Crossed swords only meet if the pair is mirrored.
-        const mirror = guards.mirror || guards.statue.pose === 'crossed';
+        // Crossed swords, and guards facing each other, only work as a mirrored pair.
+        const mirror = guards.mirror || facing || guards.statue.pose === 'crossed';
         for (let i = 0; i < voxels.length; i += 4) {
             const [x, y, z, c] = [voxels[i], voxels[i + 1], voxels[i + 2], voxels[i + 3]];
             // Statue blocks named by the statue (armour) get our own numbering.

@@ -3,6 +3,7 @@ import { voxelize } from './voxelize.js';
 import { buildLitematic } from './litematic.js';
 import { buildStatue, mannequinSkin, looksSlim, takesMaterial, ARMOUR_BLOCK_COLORS } from './statue.js';
 import { buildGate, WALL_BLOCKS, FILL_BLOCKS } from './gate.js';
+import { readZip } from './zip.js';
 
 const $ = (id) => document.getElementById(id);
 const imageLoader = $('imageLoader');
@@ -813,6 +814,11 @@ function updateStatueControls() {
     const armour = $('armour').value;
     $('armourPieces').hidden = armour === 'none';
     $('leatherColorLabel').hidden = armour !== 'leather';
+    $('armourLookLabel').hidden = !armourTextures || armour === 'none';
+    const cape = $('cape').value;
+    $('capeColorLabel').hidden = cape !== 'colour';
+    $('capeUpload').hidden = cape !== 'image';
+    $('capeHint').hidden = cape !== 'image';
     $('mainMaterialLabel').hidden = !takesMaterial($('mainHand').value);
     $('offMaterialLabel').hidden = !takesMaterial($('offHand').value);
 }
@@ -828,13 +834,13 @@ mode.addEventListener('change', () => {
     schedulePreview();
 });
 
-for (const id of ['armour', 'mainHand', 'offHand']) {
+for (const id of ['armour', 'mainHand', 'offHand', 'cape']) {
     $(id).addEventListener('change', () => {
         updateStatueControls();
         schedulePreview();
     });
 }
-for (const id of ['slim', 'statueScale', 'hollow', 'pose', 'leatherColor', 'helmet', 'chestplate', 'leggings', 'boots', 'mainMaterial', 'offMaterial']) {
+for (const id of ['slim', 'statueScale', 'hollow', 'pose', 'leatherColor', 'helmet', 'chestplate', 'leggings', 'boots', 'mainMaterial', 'offMaterial', 'armourLook', 'capeColor']) {
     $(id).addEventListener('change', schedulePreview);
 }
 $('headTurn').addEventListener('input', () => {
@@ -914,13 +920,146 @@ function statueOptions() {
             helmet: $('helmet').checked,
             chestplate: $('chestplate').checked,
             leggings: $('leggings').checked,
-            boots: $('boots').checked
+            boots: $('boots').checked,
+            textures: $('armourLook').value === 'game' ? armourTextures?.[$('armour').value] : undefined
         },
+        cape: capeTexture(),
         mainHand: { type: $('mainHand').value, material: $('mainMaterial').value },
         offHand: { type: $('offHand').value, material: $('offMaterial').value },
         hollow: $('hollow').checked
     };
 }
+
+// --- The game's armour textures, read from the player's own game file --------
+
+// Material -> { layer1, layer2, overlay1, overlay2 } as ImageData.
+let armourTextures = null;
+const ARMOUR_MATERIALS = ['leather', 'chainmail', 'iron', 'gold', 'diamond', 'netherite', 'copper'];
+
+// Where each texture lives: newer versions (1.21.2 and later) first, then older ones.
+const armourPaths = (material) => ({
+    layer1: [`assets/minecraft/textures/entity/equipment/humanoid/${material}.png`,
+        `assets/minecraft/textures/models/armor/${material}_layer_1.png`],
+    layer2: [`assets/minecraft/textures/entity/equipment/humanoid_leggings/${material}.png`,
+        `assets/minecraft/textures/models/armor/${material}_layer_2.png`],
+    overlay1: [`assets/minecraft/textures/entity/equipment/humanoid/${material}_overlay.png`,
+        `assets/minecraft/textures/models/armor/${material}_layer_1_overlay.png`],
+    overlay2: [`assets/minecraft/textures/entity/equipment/humanoid_leggings/${material}_overlay.png`,
+        `assets/minecraft/textures/models/armor/${material}_layer_2_overlay.png`]
+});
+
+async function pngToImageData(bytes) {
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const c = document.createElement('canvas');
+    c.width = bitmap.width;
+    c.height = bitmap.height;
+    const cctx = c.getContext('2d');
+    cctx.drawImage(bitmap, 0, 0);
+    return cctx.getImageData(0, 0, bitmap.width, bitmap.height);
+}
+
+// Textures may be bigger than 64x32 (high-resolution packs): shrink to the game's grid.
+function toArmourGrid(image) {
+    if (image.width === 64 && image.height === 32) return image;
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 32;
+    const cctx = c.getContext('2d');
+    cctx.imageSmoothingEnabled = false;
+    const src = document.createElement('canvas');
+    src.width = image.width;
+    src.height = image.height;
+    src.getContext('2d').putImageData(image, 0, 0);
+    cctx.drawImage(src, 0, 0, 64, 32);
+    return cctx.getImageData(0, 0, 64, 32);
+}
+
+$('armourJar').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) {
+        return;
+    }
+    $('armourHint').textContent = `Reading ${file.name}...`;
+    try {
+        const wanted = new Set(ARMOUR_MATERIALS.flatMap((m) => Object.values(armourPaths(m)).flat()));
+        const files = await readZip(await file.arrayBuffer(), (name) => wanted.has(name));
+        const found = {};
+        for (const material of ARMOUR_MATERIALS) {
+            const textures = {};
+            for (const [layer, paths] of Object.entries(armourPaths(material))) {
+                const path = paths.find((p) => files.has(p));
+                if (path) textures[layer] = toArmourGrid(await pngToImageData(files.get(path)));
+            }
+            if (textures.layer1 && textures.layer2) found[material] = textures;
+        }
+        const names = Object.keys(found);
+        if (!names.length) {
+            $('armourHint').textContent = `No armour textures found in ${file.name}. Choose a Minecraft version .jar, or a resource pack .zip with armour in it.`;
+            return;
+        }
+        armourTextures = { ...(armourTextures ?? {}), ...found };
+        $('armourLook').value = 'game';
+        $('armourHint').textContent = `Using the game's armour textures from ${file.name} (${names.join(', ')}). Load another file to add or replace textures.`;
+        updateStatueControls();
+        schedulePreview();
+    } catch (err) {
+        $('armourHint').textContent = `Couldn't read ${file.name}: ${err.message}`;
+    }
+});
+
+// --- Capes ---------------------------------------------------------------------------
+
+let capeImage = null;
+
+// A plain cape: the chosen colour, a little darker round the edges.
+function plainCape(color) {
+    const data = new Uint8ClampedArray(64 * 32 * 4);
+    for (let y = 0; y < 32; y++) {
+        for (let x = 0; x < 64; x++) {
+            const edge = x === 1 || x === 10 || x === 12 || x === 21 || y === 1 || y === 16;
+            const shade = edge ? 0.75 : 1;
+            data.set([color[0] * shade, color[1] * shade, color[2] * shade, 255], (y * 64 + x) * 4);
+        }
+    }
+    return { width: 64, height: 32, data };
+}
+
+function capeTexture() {
+    if ($('cape').value === 'colour') {
+        const hex = $('capeColor').value;
+        return plainCape([1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
+    }
+    if ($('cape').value === 'image') return capeImage;
+    return null;
+}
+
+$('capeLoader').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) {
+        return;
+    }
+    const img = new Image();
+    img.onload = () => {
+        if (img.width * 2 !== img.height * 4 && img.width !== img.height * 2) {
+            alert('Cape images are twice as wide as they are tall, like 64x32.');
+        } else {
+            const c = document.createElement('canvas');
+            c.width = 64;
+            c.height = 32;
+            const cctx = c.getContext('2d');
+            cctx.imageSmoothingEnabled = false;
+            cctx.drawImage(img, 0, 0, 64, 32);
+            capeImage = cctx.getImageData(0, 0, 64, 32);
+            schedulePreview();
+        }
+        URL.revokeObjectURL(img.src);
+    };
+    img.onerror = () => {
+        alert('Failed to load the cape image.');
+        URL.revokeObjectURL(img.src);
+    };
+    img.src = URL.createObjectURL(file);
+});
 
 // Shows the skin in the small preview, and returns it.
 function showSkin() {
@@ -978,7 +1117,7 @@ function updateStatue() {
 const intIn = (id, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number($(id).value)) || lo));
 
 for (const id of ['gateWidth', 'gateHeight', 'gateThickness', 'wallBlock', 'battlements', 'openWidth', 'openHeight',
-    'arched', 'gateFill', 'wallPicture', 'guards', 'mirrorGuard']) {
+    'arched', 'gateFill', 'wallPicture', 'guards', 'guardFacing', 'mirrorGuard']) {
     $(id).addEventListener('change', schedulePreview);
 }
 
@@ -1011,7 +1150,9 @@ function updateGate() {
         fill: $('gateFill').value,
         battlements: $('battlements').checked,
         pictureAt,
-        guards: $('guards').value === '2' ? { skin, statue: statueOptions(), mirror: $('mirrorGuard').checked } : null
+        guards: $('guards').value === '2'
+            ? { skin, statue: statueOptions(), mirror: $('mirrorGuard').checked, facing: $('guardFacing').value }
+            : null
     }));
 }
 

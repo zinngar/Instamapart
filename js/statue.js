@@ -65,7 +65,8 @@ export const ARMOUR_BLOCKS = {
     iron: { main: 'minecraft:iron_block', trim: 'minecraft:light_gray_concrete' },
     gold: { main: 'minecraft:gold_block', trim: 'minecraft:raw_gold_block' },
     diamond: { main: 'minecraft:diamond_block', trim: 'minecraft:prismarine_bricks' },
-    netherite: { main: 'minecraft:netherite_block', trim: 'minecraft:polished_blackstone' }
+    netherite: { main: 'minecraft:netherite_block', trim: 'minecraft:polished_blackstone' },
+    copper: { main: 'minecraft:copper_block', trim: 'minecraft:cut_copper' }
 };
 
 export const ARMOUR_BLOCK_COLORS = {
@@ -77,7 +78,9 @@ export const ARMOUR_BLOCK_COLORS = {
     'minecraft:diamond_block': [98, 237, 228],
     'minecraft:prismarine_bricks': [99, 171, 158],
     'minecraft:netherite_block': [66, 61, 63],
-    'minecraft:polished_blackstone': [53, 48, 56]
+    'minecraft:polished_blackstone': [53, 48, 56],
+    'minecraft:copper_block': [192, 107, 79],
+    'minecraft:cut_copper': [191, 106, 80]
 };
 
 export const TOOL_COLORS = {
@@ -203,6 +206,36 @@ const inside = (q, b, grow = 0) =>
     q[0] >= b[0] - grow && q[0] < b[3] + grow &&
     q[1] >= b[1] - grow && q[1] < b[4] + grow &&
     q[2] >= b[2] - grow && q[2] < b[5] + grow;
+
+// Which face of a box q is nearest, and which pixel of that face it's on, for
+// a texture laid out for a w x h x d box. grow stretches the texture over a
+// box that's that much bigger on every side (as the game does for armour).
+function surfacePixel(box, size, grow, mirror, q) {
+    const [x0, y0, z0, x1, y1, z1] = [box[0] - grow, box[1] - grow, box[2] - grow, box[3] + grow, box[4] + grow, box[5] + grow];
+    const [w, h, d] = size;
+    const dist = {
+        right: q[0] - x0, left: x1 - q[0],
+        bottom: q[1] - y0, top: y1 - q[1],
+        back: q[2] - z0, front: z1 - q[2]
+    };
+    let face = 'front';
+    for (const f in dist) if (dist[f] < dist[face]) face = f;
+    const clamp = (v, n) => Math.max(0, Math.min(n - 1, Math.floor(v)));
+    let fx = clamp((q[0] - x0) * w / (x1 - x0), w);
+    const fy = clamp((y1 - q[1]) * h / (y1 - y0), h);
+    const fz = clamp((q[2] - z0) * d / (z1 - z0), d);
+    if (mirror) {
+        fx = w - 1 - fx;
+        if (face === 'left') face = 'right';
+        else if (face === 'right') face = 'left';
+    }
+    const at = {
+        front: [fx, fy], back: [w - 1 - fx, fy],
+        right: [fz, fy], left: [d - 1 - fz, fy],
+        top: [fx, fz], bottom: [fx, d - 1 - fz]
+    }[face];
+    return { face, at };
+}
 
 // Colour of the skin at the surface nearest to q, inside a part's box.
 function texel(skin, part, q) {
@@ -418,6 +451,45 @@ function armourShells(parts, pieces) {
     return shells;
 }
 
+// Armour drawn with the game's own armour textures, loaded by the user from
+// their copy of the game. Laid out exactly as the game does it: helmet, chest
+// and boots use the first texture on boxes 1 pixel bigger than the body
+// parts; leggings use the second on boxes half a pixel bigger. Arms are always
+// the classic 4 pixels wide, and the left arm and leg mirror the right.
+// Transparent pixels in the texture are left empty, so the helmet's face
+// opening and the gaps between pieces match the game.
+function texturedShells(parts, armour, scale) {
+    const { layer1, layer2, overlay1, overlay2 } = armour.textures;
+    const shells = [];
+    const arm = (part, left) => ({ part, box: left ? [4, 12, -2, 8, 24, 2] : [-8, 12, -2, -4, 24, 2], size: [4, 12, 4], uv: [40, 16], mirror: left });
+    const leg = (part, left) => ({ part, box: part.box, size: [4, 12, 4], uv: [0, 16], mirror: left });
+    const add = (pieces, grow, texture, overlay) => {
+        for (const piece of pieces) shells.push({ ...piece, grow, texture, overlay });
+    };
+    const body = { part: parts.body, box: parts.body.box, size: [8, 12, 4], uv: [16, 16] };
+    if (armour.helmet) add([{ part: parts.head, box: parts.head.box, size: [8, 8, 8], uv: [0, 0] }], 1, layer1, overlay1);
+    if (armour.chestplate) add([body, arm(parts.rightArm, false), arm(parts.leftArm, true)], 1, layer1, overlay1);
+    if (armour.boots) add([leg(parts.rightLeg, false), leg(parts.leftLeg, true)], 1, layer1, overlay1);
+    if (armour.leggings) add([body, leg(parts.rightLeg, false), leg(parts.leftLeg, true)], 0.5, layer2, overlay2);
+
+    const tint = armour.material === 'leather' ? armour.color : null;
+    return shells.map((shell) => ({
+        part: shell.part,
+        // Armour is at least one block thick, so thin layers don't vanish between blocks.
+        colorAt: (q) => {
+            const grow = Math.max(shell.grow, 1 / scale);
+            if (!inside(q, shell.box, grow)) return undefined;
+            const { face, at } = surfacePixel(shell.box, shell.size, grow, shell.mirror, q);
+            const [rx, ry] = faceRects(shell.uv[0], shell.uv[1], ...shell.size)[face];
+            const top = shell.overlay && pixel(shell.overlay, rx + at[0], ry + at[1]);
+            if (top && top[3] >= 128) return top;
+            const c = pixel(shell.texture, rx + at[0], ry + at[1]);
+            if (!c || c[3] < 128) return undefined;
+            return tint ? c.map((v, i) => (i < 3 ? v * tint[i] / 255 : v)) : c;
+        }
+    }));
+}
+
 // What a spot on the armour is made of: the trim block along the edges, the
 // main block elsewhere. Chainmail has gaps in a checkerboard so the skin shows
 // through, like the mesh in game. Leather is its dyed colour, a little darker
@@ -444,9 +516,12 @@ function armourAt(armour, q, box) {
  * @param {string} options.pose          a key of POSES
  * @param {object} [options.joints]      joint angles to use instead of the pose's
  * @param {number} options.headTurn      degrees, positive towards the statue's left
- * @param {{material:string, color?:number[], helmet:boolean, chestplate:boolean, leggings:boolean, boots:boolean}} options.armour
+ * @param {{material:string, color?:number[], helmet:boolean, chestplate:boolean, leggings:boolean, boots:boolean,
+ *          textures?:{layer1:object, layer2:object, overlay1?:object, overlay2?:object}}} options.armour
+ *        textures: the game's armour textures for this material, if the user loaded them
  * @param {{type:string, material:string}} options.mainHand  held in the right hand
  * @param {{type:string, material:string}} options.offHand   held in the left hand
+ * @param {object} [options.cape]        cape texture (64x32 layout), or nothing for no cape
  * @param {boolean} options.hollow       leave the inside empty
  * @param {{tilt:number, turn:number, spin:number}} angles
  * @returns {{sizeX:number, sizeY:number, sizeZ:number, voxels:Int32Array, names:string[]}}
@@ -477,8 +552,35 @@ export function buildStatue(skin, options, angles) {
     Object.assign(parts.leftLeg, legacy ? { uv: [0, 16], mirror: true } : { uv: [16, 48], overlay: [0, 48] });
     const baseParts = Object.values(parts);
 
+    // The cape hangs from the shoulders behind the body (outside a chestplate),
+    // swinging back a little, more when walking. Its texture uses the game's
+    // cape layout, turned round so the front of the cape faces out behind.
+    if (options.cape) {
+        const back = armour.chestplate && armour.material !== 'none' ? -3 : -2;
+        const cape = makePart('cape', [-5, 8, back - 1, 5, 24, back], [0, 24, back],
+            { pitch: pose === 'walking' ? -20 : -8 }, 1);
+        cape.colorAt = (q) => {
+            const turned = [-q[0], q[1], 2 * (back - 0.5) - q[2]];
+            const { face, at } = surfacePixel(cape.box, [10, 16, 1], 0, false, turned);
+            const [rx, ry] = faceRects(0, 0, 10, 16, 1)[face];
+            const c = pixel(options.cape, rx + at[0], ry + at[1]);
+            return c && c[3] >= 128 ? c : null;
+        };
+        baseParts.push(cape);
+    }
+
+    // Each shell's colorAt gives a colour or block, null for a gap, or
+    // undefined if the spot isn't covered by that piece.
     const wearing = armour.material === 'leather' || ARMOUR_BLOCKS[armour.material];
-    const shells = wearing ? armourShells(parts, armour) : [];
+    let shells = [];
+    if (armour.textures) {
+        shells = texturedShells(parts, armour, scale);
+    } else if (wearing) {
+        shells = armourShells(parts, armour).map((shell) => ({
+            part: shell.part,
+            colorAt: (q) => (inside(q, shell.part.box, 1) && shell.mask(q) ? armourAt(armour, q, shell.part.box) : undefined)
+        }));
+    }
 
     // What each hand holds. A shield is a board strapped to the outside of
     // its arm; anything else is an item picture held like in the game.
@@ -509,7 +611,7 @@ export function buildStatue(skin, options, angles) {
         for (const part of baseParts) {
             if (!near(p, part.bounds)) continue;
             const q = part.toLocal(p);
-            if (inside(q, part.box)) return texel(skin, part, q);
+            if (inside(q, part.box)) return part.colorAt ? part.colorAt(q) : texel(skin, part, q);
         }
         for (const held of items) {
             if (!near(p, held.bounds)) continue;
@@ -528,10 +630,8 @@ export function buildStatue(skin, options, angles) {
         }
         for (const shell of shells) {
             if (!near(p, shell.part.bounds)) continue;
-            const q = shell.part.toLocal(p);
-            if (inside(q, shell.part.box, 1) && shell.mask(q)) {
-                return armourAt(armour, q, shell.part.box);
-            }
+            const c = shell.colorAt(shell.part.toLocal(p));
+            if (c !== undefined) return c;
         }
         return null;
     };

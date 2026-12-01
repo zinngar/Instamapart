@@ -79,6 +79,12 @@
                             <option value="0">No guards</option>
                         </select>
                     </label>
+                    <label>Facing
+                        <select id="guardFacing">
+                            <option value="out">Out, away from the wall</option>
+                            <option value="each-other">Each other, across the gateway</option>
+                        </select>
+                    </label>
                     <label><input type="checkbox" id="mirrorGuard" checked> Mirror the right-hand guard</label>
                 </div>
                 <p class="hint">The guards use the settings below. The gate faces south: rotate it in Litematica when you place it.</p>
@@ -137,10 +143,25 @@
                             <option value="gold">Gold</option>
                             <option value="diamond">Diamond</option>
                             <option value="netherite">Netherite</option>
+                            <option value="copper">Copper</option>
                         </select>
                     </label>
                     <label id="leatherColorLabel" hidden>Colour <input type="color" id="leatherColor" value="#a06540"></label>
+                    <label id="armourLookLabel" hidden>Look
+                        <select id="armourLook">
+                            <option value="game">Game textures</option>
+                            <option value="simple">Solid blocks</option>
+                        </select>
+                    </label>
                 </div>
+                <div class="row">
+                    <input type="file" id="armourJar" accept=".jar,.zip" hidden>
+                    <label for="armourJar" class="small">Load the game's armour textures</label>
+                </div>
+                <p class="hint" id="armourHint">For armour that looks exactly like the game's, load your Minecraft game file
+                    (on a Mac: <code>~/Library/Application Support/minecraft/versions/&lt;version&gt;/&lt;version&gt;.jar</code>;
+                    on Windows: <code>%appdata%\.minecraft\versions\&lt;version&gt;\&lt;version&gt;.jar</code>)
+                    or a resource pack .zip with your own armour. It's read in your browser and never uploaded.</p>
                 <div class="row" id="armourPieces" hidden>
                     <label><input type="checkbox" id="helmet" checked> Helmet</label>
                     <label><input type="checkbox" id="chestplate" checked> Chestplate</label>
@@ -202,6 +223,19 @@
                     </label>
                 </div>
                 <p class="hint">Items are held the way the game holds them. Item pictures are our own lookalikes.</p>
+                <div class="row">
+                    <label>Cape
+                        <select id="cape">
+                            <option value="none">None</option>
+                            <option value="colour">Plain colour</option>
+                            <option value="image">Cape image</option>
+                        </select>
+                    </label>
+                    <label id="capeColorLabel" hidden>Colour <input type="color" id="capeColor" value="#b02e26"></label>
+                    <input type="file" id="capeLoader" accept="image/png" hidden>
+                    <label for="capeLoader" id="capeUpload" class="small" hidden>Upload cape</label>
+                </div>
+                <p class="hint" id="capeHint" hidden>Cape images use the game's cape layout (64x32, or a multiple of it).</p>
                 <p class="hint" data-modes="statue">Use "Turn" under Angle to choose which way the statue faces.</p>
             </fieldset>
 
