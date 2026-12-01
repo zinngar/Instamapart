@@ -16,10 +16,11 @@
             <select id="mode">
                 <option value="picture">A picture</option>
                 <option value="statue">A player statue</option>
+                <option value="gate">A gate with guards</option>
             </select>
         </div>
         <input type="file" id="imageLoader" name="imageLoader" accept="image/*" hidden>
-        <label for="imageLoader" id="uploadButton" class="button picture-only">Upload Image</label>
+        <label for="imageLoader" id="uploadButton" class="button" data-modes="picture gate">Upload Image</label>
 
         <div class="previews">
             <figure>
@@ -33,8 +34,58 @@
         </div>
 
         <div id="settings">
-            <fieldset id="statueSettings" class="statue-only" hidden>
-                <legend>Player statue</legend>
+            <fieldset id="gateSettings" data-modes="gate" hidden>
+                <legend>Gate</legend>
+                <div class="row">
+                    <label>Wall width <input type="number" id="gateWidth" min="5" max="256" value="41"></label>
+                    <label>Height <input type="number" id="gateHeight" min="5" max="256" value="36"></label>
+                    <label>Thickness <input type="number" id="gateThickness" min="1" max="16" value="3"></label>
+                </div>
+                <div class="row">
+                    <label>Wall block
+                        <select id="wallBlock">
+                            <option value="minecraft:stone_bricks">Stone bricks</option>
+                            <option value="minecraft:cobblestone">Cobblestone</option>
+                            <option value="minecraft:deepslate_bricks">Deepslate bricks</option>
+                            <option value="minecraft:polished_blackstone_bricks">Blackstone bricks</option>
+                            <option value="minecraft:bricks">Bricks</option>
+                            <option value="minecraft:sandstone">Sandstone</option>
+                            <option value="minecraft:quartz_block">Quartz</option>
+                            <option value="minecraft:oak_planks">Oak planks</option>
+                        </select>
+                    </label>
+                    <label><input type="checkbox" id="battlements" checked> Battlements</label>
+                </div>
+                <div class="row">
+                    <label>Opening width <input type="number" id="openWidth" min="1" max="254" value="13"></label>
+                    <label>Height <input type="number" id="openHeight" min="1" max="256" value="22"></label>
+                    <label><input type="checkbox" id="arched" checked> Arched top</label>
+                </div>
+                <div class="row">
+                    <label>Fill the opening
+                        <select id="gateFill">
+                            <option value="none">Leave it open</option>
+                            <option value="iron_bars">Iron bars (portcullis)</option>
+                            <option value="oak_fence">Oak fence</option>
+                            <option value="glass">Glass panes</option>
+                        </select>
+                    </label>
+                    <label><input type="checkbox" id="wallPicture"> Put the uploaded picture on the wall</label>
+                </div>
+                <div class="row">
+                    <label>Guards
+                        <select id="guards">
+                            <option value="2">Two guards</option>
+                            <option value="0">No guards</option>
+                        </select>
+                    </label>
+                    <label><input type="checkbox" id="mirrorGuard" checked> Mirror the right-hand guard</label>
+                </div>
+                <p class="hint">The guards use the settings below. The gate faces south: rotate it in Litematica when you place it.</p>
+            </fieldset>
+
+            <fieldset id="statueSettings" data-modes="statue gate" hidden>
+                <legend id="statueLegend">Player statue</legend>
                 <div class="row">
                     <input type="file" id="skinLoader" accept="image/png" hidden>
                     <label for="skinLoader" class="small">Upload skin</label>
@@ -67,6 +118,7 @@
                             <option value="aiming">Aiming a bow</option>
                             <option value="zombie">Zombie arms</option>
                             <option value="sitting">Sitting</option>
+                            <option value="crossed">Crossed swords (gate guards)</option>
                         </select>
                     </label>
                 </div>
@@ -96,32 +148,64 @@
                     <label><input type="checkbox" id="boots" checked> Boots</label>
                 </div>
                 <div class="row">
-                    <label>Weapon
-                        <select id="weapon">
-                            <option value="none">None</option>
+                    <label>Main hand
+                        <select id="mainHand">
+                            <option value="none">Nothing</option>
                             <option value="sword">Sword</option>
                             <option value="axe">Axe</option>
                             <option value="pickaxe">Pickaxe</option>
+                            <option value="shovel">Shovel</option>
+                            <option value="hoe">Hoe</option>
+                            <option value="mace">Mace</option>
                             <option value="bow">Bow</option>
+                            <option value="crossbow">Crossbow</option>
                             <option value="trident">Trident</option>
+                            <option value="shield">Shield</option>
                         </select>
                     </label>
-                    <label id="weaponMaterialLabel" hidden>Made of
-                        <select id="weaponMaterial">
-                            <option value="wood">Wood</option>
+                    <label id="mainMaterialLabel" hidden>
+                        <select id="mainMaterial" aria-label="Main hand material">
+                            <option value="wood">Wooden</option>
                             <option value="stone">Stone</option>
                             <option value="iron" selected>Iron</option>
-                            <option value="gold">Gold</option>
+                            <option value="gold">Golden</option>
                             <option value="diamond">Diamond</option>
                             <option value="netherite">Netherite</option>
                         </select>
                     </label>
-                    <label><input type="checkbox" id="shield"> Shield</label>
                 </div>
-                <p class="hint">Use "Turn" under Angle to choose which way the statue faces.</p>
+                <div class="row">
+                    <label>Offhand
+                        <select id="offHand">
+                            <option value="none">Nothing</option>
+                            <option value="sword">Sword</option>
+                            <option value="axe">Axe</option>
+                            <option value="pickaxe">Pickaxe</option>
+                            <option value="shovel">Shovel</option>
+                            <option value="hoe">Hoe</option>
+                            <option value="mace">Mace</option>
+                            <option value="bow">Bow</option>
+                            <option value="crossbow">Crossbow</option>
+                            <option value="trident">Trident</option>
+                            <option value="shield">Shield</option>
+                        </select>
+                    </label>
+                    <label id="offMaterialLabel" hidden>
+                        <select id="offMaterial" aria-label="Offhand material">
+                            <option value="wood">Wooden</option>
+                            <option value="stone">Stone</option>
+                            <option value="iron" selected>Iron</option>
+                            <option value="gold">Golden</option>
+                            <option value="diamond">Diamond</option>
+                            <option value="netherite">Netherite</option>
+                        </select>
+                    </label>
+                </div>
+                <p class="hint">Items are held the way the game holds them. Item pictures are our own lookalikes.</p>
+                <p class="hint" data-modes="statue">Use "Turn" under Angle to choose which way the statue faces.</p>
             </fieldset>
 
-            <fieldset class="picture-only">
+            <fieldset data-modes="picture">
                 <legend>Size</legend>
                 <label for="sizePreset">Preset:</label>
                 <select id="sizePreset">
@@ -161,7 +245,7 @@
                 <label class="row"><input type="checkbox" id="transparent" checked> Transparent pixels become air</label>
             </fieldset>
 
-            <fieldset class="picture-only">
+            <fieldset data-modes="picture">
                 <legend>Shape</legend>
                 <label for="shapeType">Shape:</label>
                 <select id="shapeType">
@@ -204,7 +288,7 @@
                 <p class="hint" id="shapeHint"></p>
             </fieldset>
 
-            <fieldset>
+            <fieldset data-modes="picture statue">
                 <legend>Angle</legend>
                 <label for="orientation">Orientation:</label>
                 <select id="orientation">

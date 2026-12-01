@@ -37,24 +37,47 @@ const applyInverse = (m, v) => [
 ];
 
 // Joint angles in degrees. pitch swings a limb forward, roll lifts it out to
-// the side, yaw turns it (positive towards the statue's left).
+// the side, yaw turns it (positive towards the statue's left). Held items are
+// fixed to the hand like in the game, so a sword hanging at the side points
+// forward; raising the arm forward to about 80 degrees stands it upright.
+// weaponHand: 'left' swaps what the hands hold.
 export const POSES = {
     standing: {},
     walking: { rightArm: { pitch: 30 }, leftArm: { pitch: -30 }, rightLeg: { pitch: -25 }, leftLeg: { pitch: 25 } },
     waving: { rightArm: { pitch: 10, roll: 150 }, leftArm: { roll: 5 } },
-    attacking: { rightArm: { pitch: 160, roll: 10 }, leftArm: { pitch: 25 }, rightLeg: { pitch: 15 }, leftLeg: { pitch: -15 } },
+    attacking: { rightArm: { pitch: 80 }, leftArm: { pitch: 20 }, rightLeg: { pitch: 15 }, leftLeg: { pitch: -15 } },
     victory: { rightArm: { roll: 150 }, leftArm: { roll: 150 } },
     aiming: { rightArm: { pitch: 90, yaw: 20 }, leftArm: { pitch: 90, yaw: -35 } },
     zombie: { rightArm: { pitch: 90 }, leftArm: { pitch: 90 } },
-    sitting: { rightArm: { pitch: 20 }, leftArm: { pitch: 20 }, rightLeg: { pitch: 90, roll: 5 }, leftLeg: { pitch: 90, roll: 5 } }
+    sitting: { rightArm: { pitch: 20 }, leftArm: { pitch: 20 }, rightLeg: { pitch: 90, roll: 5 }, leftLeg: { pitch: 90, roll: 5 } },
+    // Sword upright in the left hand, arm reaching in across the body and the
+    // blade leaning in. Gate guards get the lean worked out so their tips meet
+    // over the gate.
+    crossed: { leftArm: { pitch: 80, yaw: 45, roll: -20 }, weaponHand: 'left' }
 };
 
-export const ARMOUR_COLORS = {
-    chainmail: [150, 150, 155],
-    iron: [205, 205, 205],
-    gold: [236, 200, 60],
-    diamond: [92, 219, 213],
-    netherite: [74, 64, 66]
+// Armour is built from the real blocks of its material, with a darker block
+// for the trim along the edges, so it looks like the armour in game. Leather
+// is the exception: it's dyed, so its colour is matched to blocks instead.
+// The colours are approximate, for the previews.
+export const ARMOUR_BLOCKS = {
+    chainmail: { main: 'minecraft:light_gray_concrete', trim: 'minecraft:gray_concrete' },
+    iron: { main: 'minecraft:iron_block', trim: 'minecraft:light_gray_concrete' },
+    gold: { main: 'minecraft:gold_block', trim: 'minecraft:raw_gold_block' },
+    diamond: { main: 'minecraft:diamond_block', trim: 'minecraft:prismarine_bricks' },
+    netherite: { main: 'minecraft:netherite_block', trim: 'minecraft:polished_blackstone' }
+};
+
+export const ARMOUR_BLOCK_COLORS = {
+    'minecraft:light_gray_concrete': [125, 125, 115],
+    'minecraft:gray_concrete': [54, 57, 61],
+    'minecraft:iron_block': [220, 220, 220],
+    'minecraft:gold_block': [246, 208, 61],
+    'minecraft:raw_gold_block': [221, 169, 46],
+    'minecraft:diamond_block': [98, 237, 228],
+    'minecraft:prismarine_bricks': [99, 171, 158],
+    'minecraft:netherite_block': [66, 61, 63],
+    'minecraft:polished_blackstone': [53, 48, 56]
 };
 
 export const TOOL_COLORS = {
@@ -218,53 +241,158 @@ function texel(skin, part, q) {
 
 // --- Held items ---------------------------------------------------------------
 
-// Items are 16x16 sprites, handle towards the bottom left, held with the
-// grip pixel in the hand. Each returns a Map of "x,y" -> colour.
+// Items are 16x16 pictures like the game's item icons (our own drawings, not
+// the game's textures): handle at the bottom left, head at the top right.
+// Each returns { px: Map of "x,y" -> colour, tip: [x, y], hold }.
+const TOOLS = ['sword', 'axe', 'pickaxe', 'shovel', 'hoe'];
+export const HAND_ITEMS = [...TOOLS, 'mace', 'bow', 'crossbow', 'trident', 'shield'];
+export const takesMaterial = (type) => TOOLS.includes(type);
+
+const MACE_HANDLE = [150, 140, 112];
+const MACE_HEAD = [72, 72, 78];
+
 function sprite(type, material) {
     const px = new Map();
-    const set = (x, y, c) => { if (x >= 0 && x < 16 && y >= 0 && y < 16) px.set(`${x},${y}`, c); };
+    const metal = new Set();
+    const set = (x, y, c, isMetal = false) => {
+        if (x < 0 || x > 15 || y < 0 || y > 15) return;
+        px.set(`${x},${y}`, c);
+        if (isMetal) metal.add(`${x},${y}`);
+        else metal.delete(`${x},${y}`);
+    };
     const main = TOOL_COLORS[material] ?? TOOL_COLORS.iron;
-    const light = main.map((c) => Math.min(255, c * 1.2 + 20));
+    const light = main.map((c) => Math.min(255, c * 1.2 + 25));
     const dark = main.map((c) => c * 0.7);
+    // Handle along the diagonal from the bottom left.
+    const handle = (length, color = HANDLE) => { for (let t = 0; t < length; t++) set(2 + t, 13 - t, color); };
+    let tip = [14, 1];
+    let hold = 'handheld';
+
     if (type === 'sword') {
-        for (let t = 0; t < 10; t++) {
-            set(6 + t, 9 - t, main);
-            if (t < 9) set(7 + t, 9 - t, light);
+        for (let t = 0; t < 9; t++) {
+            set(6 + t, 9 - t, main, true);
+            set(5 + t, 9 - t, light, true);
         }
-        for (const [x, y] of [[3, 8], [4, 9], [5, 10], [6, 11], [7, 12]]) set(x, y, dark);
-        for (const [x, y] of [[4, 11], [3, 12], [2, 13]]) set(x, y, HANDLE);
-        set(1, 14, dark);
-        return { px, grip: [3, 12] };
-    }
-    if (type === 'axe' || type === 'pickaxe') {
-        const top = type === 'axe' ? 9 : 10;
-        for (let t = 0; t <= top; t++) set(2 + t, 13 - t, HANDLE);
-        if (type === 'axe') {
-            for (let y = 1; y <= 6; y++) for (let x = 8; x <= 10; x++) set(x, y, main);
-            for (let y = 0; y <= 7; y++) for (let x = 11; x <= 12; x++) set(x, y, light);
-        } else {
-            for (let k = -4; k <= 4; k++) set(10 + k, 5 + k, main);
-            for (let k = -3; k <= 3; k++) set(10 + k, 4 + k, light);
-            set(6, 2, dark);
-            set(14, 10, dark);
+        set(14, 1, main, true);
+        for (const [x, y] of [[3, 8], [4, 9], [5, 10], [6, 11], [7, 12]]) set(x, y, dark, true);
+        handle(3);
+        set(1, 14, dark, true);
+    } else if (type === 'axe') {
+        handle(10);
+        const rows = { 1: [9, 10], 2: [8, 12], 3: [8, 13], 4: [9, 13], 5: [10, 12], 6: [11, 11] };
+        for (const [y, [x0, x1]] of Object.entries(rows)) {
+            for (let x = x0; x <= x1; x++) set(x, Number(y), x === x1 ? light : main, true);
         }
-        return { px, grip: [3, 12] };
-    }
-    if (type === 'bow') {
+        tip = [13, 3];
+    } else if (type === 'pickaxe') {
+        handle(11);
+        // The head curves round the top of the handle.
+        for (const [radius, color] of [[10.5, main], [11.5, light]]) {
+            for (let a = 0; a <= 90; a += 2) {
+                set(Math.round(4 + radius * Math.cos(rad(a))), Math.round(12 - radius * Math.sin(rad(a))), color, true);
+            }
+        }
+        tip = [12, 4];
+    } else if (type === 'shovel') {
+        handle(9);
+        for (let y = 0; y < 7; y++) {
+            for (let x = 9; x < 16; x++) {
+                const d = (x - 12) ** 2 + (y - 3) ** 2;
+                if (d <= 6) set(x, y, d <= 2 ? light : main, true);
+            }
+        }
+        tip = [14, 1];
+    } else if (type === 'hoe') {
+        handle(11);
+        for (const [x, y] of [[8, 3], [9, 2], [10, 2], [11, 2], [12, 2], [13, 3]]) set(x, y, main, true);
+        for (const [x, y] of [[9, 3], [12, 3]]) set(x, y, light, true);
+        tip = [13, 3];
+    } else if (type === 'mace') {
+        handle(8, MACE_HANDLE);
+        for (let y = 2; y <= 6; y++) for (let x = 9; x <= 13; x++) set(x, y, MACE_HEAD, true);
+        for (let y = 3; y <= 5; y++) for (let x = 10; x <= 12; x++) set(x, y, MACE_HEAD.map((c) => c * 1.5), true);
+        for (const [x, y] of [[8, 1], [14, 1], [8, 7], [14, 7], [11, 0]]) set(x, y, [190, 190, 195], true);
+        tip = [11, 0];
+    } else if (type === 'bow') {
+        // Curved limbs bowing out to the top right, string straight across.
         for (let a = 0; a <= 90; a += 3) {
             set(Math.round(3 + 10 * Math.sin(rad(a))), Math.round(12 - 10 * Math.cos(rad(a))), TOOL_COLORS.wood);
         }
-        for (let t = 0; t <= 10; t++) set(3 + t, 2 + t, STRING);
-        return { px, grip: [10, 5] };
-    }
-    if (type === 'trident') {
+        for (let t = 1; t < 10; t++) set(3 + t, 2 + t, STRING);
+        tip = [3, 2];
+        hold = 'bow';
+    } else if (type === 'crossbow') {
+        handle(10, TOOL_COLORS.wood);
+        for (let k = -5; k <= 4; k++) set(10 + k, 6 + k, [110, 80, 45]);
+        for (let k = 0; k <= 8; k++) set(4 + k, 3 + k, STRING);
+        set(10, 6, TOOL_COLORS.iron, true);
+        tip = [14, 10];
+        hold = 'crossbow';
+    } else if (type === 'trident') {
         for (let t = 0; t < 10; t++) set(1 + t, 14 - t, TRIDENT);
-        const tip = TRIDENT.map((c) => Math.min(255, c * 1.3));
+        const prong = TRIDENT.map((c) => Math.min(255, c * 1.3));
         for (const [x, y] of [[8, 3], [9, 4], [10, 5], [11, 6], [12, 7],
-            [9, 2], [10, 1], [11, 4], [12, 3], [13, 2], [14, 1], [15, 0], [13, 6], [14, 5], [15, 4]]) set(x, y, tip);
-        return { px, grip: [3, 12] };
+            [9, 2], [10, 1], [11, 4], [12, 3], [13, 2], [14, 1], [15, 0], [13, 6], [14, 5], [15, 4]]) set(x, y, prong, true);
+        tip = [15, 0];
+    } else {
+        return null;
     }
-    return null;
+
+    // A darker edge round the metal parts, like the outlines on the game's items.
+    for (const key of metal) {
+        const [x, y] = key.split(',').map(Number);
+        if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => !px.has(`${x + dx},${y + dy}`))) {
+            px.set(key, px.get(key).map((c) => c * 0.8));
+        }
+    }
+    return { px, tip, hold };
+}
+
+// How the game holds items in third person (the item models' "third person
+// right hand" display settings): rotation in degrees, then a shift in pixels,
+// then a scale. Tridents and maces are held like swords here.
+const HOLDS = {
+    handheld: { rotation: [0, -90, 55], translation: [0, 4, 0.5], scale: 0.85 },
+    bow: { rotation: [-80, 260, -40], translation: [-1, -2, 2.5], scale: 0.9 },
+    crossbow: { rotation: [-90, 0, -60], translation: [2, 0.1, -3], scale: 0.9 }
+};
+
+// An item held in a hand: maps between the arm's unposed space and the item's
+// own pixels. The hand is 10 pixels down from the shoulder joint, 2 forward
+// and 1 out; the item's middle sits there (plus its display shift), turned so
+// a sword points forward. The left hand is the mirror image of the right.
+function heldItem(item, arm, left, scale) {
+    const hold = HOLDS[item.hold];
+    const turn = multiply(rotX(rad(hold.rotation[0])), multiply(rotY(rad(hold.rotation[1])), rotZ(rad(hold.rotation[2]))));
+    const side = left ? -1 : 1;
+    const pivotX = left ? 5 : -5;
+    // Item display space (x across, y up the item, z out of it) -> arm space.
+    // For the left hand it's mirrored, as in the game.
+    const toArm = (v) => [side * v[0], -v[2], v[1]];
+    const shift = toArm(hold.translation);
+    const centre = [pivotX - side + shift[0], 12 + shift[1], 2 + shift[2]];
+    const k = hold.scale;
+    // Items are one item-pixel thick, but at least one block, so a flat item
+    // lined up with the block grid can't fall between two layers of blocks.
+    const half = Math.max(0.5 * k, 0.5 / scale);
+    return {
+        arm,
+        // Arm-space point -> item pixel (x, y from the top left), or null if off the item.
+        pixelAt: (q) => {
+            const d = [q[0] - centre[0], q[1] - centre[1], q[2] - centre[2]];
+            const v = [side * d[0], d[2], -d[1]];
+            const s = applyInverse(turn, v);
+            if (s[2] < -half || s[2] >= half) return null;
+            return item.px.get(`${Math.floor(s[0] / k + 8)},${Math.floor(8 - s[1] / k)}`) ?? null;
+        },
+        // Item pixel centre -> arm-space point.
+        toArm: (x, y) => {
+            const v = apply(turn, [(x + 0.5 - 8) * k, (8 - y - 0.5) * k, 0]);
+            const a = toArm(v);
+            return [centre[0] + a[0], centre[1] + a[1], centre[2] + a[2]];
+        },
+        box: [centre[0] - 12, centre[1] - 12, centre[2] - 12, centre[0] + 12, centre[1] + 12, centre[2] + 12]
+    };
 }
 
 // --- Armour -------------------------------------------------------------------
@@ -290,16 +418,20 @@ function armourShells(parts, pieces) {
     return shells;
 }
 
-// Light pattern so armour isn't one flat colour: darker trim along the
-// edges and chainmail links in a checkerboard.
-function armourColor(color, material, q, box) {
+// What a spot on the armour is made of: the trim block along the edges, the
+// main block elsewhere. Chainmail has gaps in a checkerboard so the skin shows
+// through, like the mesh in game. Leather is its dyed colour, a little darker
+// on the trim. Returns a block id, an [r, g, b] colour, or null for a gap.
+function armourAt(armour, q, box) {
     const near = (v, a, b) => v - a < 1 || b - v < 1;
     const edges = [near(q[0], box[0] - 1, box[3] + 1), near(q[1], box[1] - 1, box[4] + 1), near(q[2], box[2] - 1, box[5] + 1)]
         .filter(Boolean).length;
-    let shade = edges >= 2 ? 0.8 : 1;
+    const trim = edges >= 2;
+    if (armour.material === 'leather') return armour.color.map((c) => (trim ? c * 0.8 : c));
     const [ix, iy, iz] = q.map(Math.floor);
-    if (material === 'chainmail' && (ix + iy + iz) % 2) shade *= 0.65;
-    return color.map((c) => Math.min(255, c * shade));
+    if (armour.material === 'chainmail' && !trim && (ix + iy + iz) & 1) return null;
+    const blocks = ARMOUR_BLOCKS[armour.material];
+    return trim ? blocks.trim : blocks.main;
 }
 
 // --- Building -------------------------------------------------------------------
@@ -310,19 +442,21 @@ function armourColor(color, material, q, box) {
  * @param {boolean} options.slim         3-pixel-wide arms
  * @param {number} options.scale         blocks per skin pixel
  * @param {string} options.pose          a key of POSES
+ * @param {object} [options.joints]      joint angles to use instead of the pose's
  * @param {number} options.headTurn      degrees, positive towards the statue's left
  * @param {{material:string, color?:number[], helmet:boolean, chestplate:boolean, leggings:boolean, boots:boolean}} options.armour
- * @param {{type:string, material:string}} options.weapon
- * @param {boolean} options.shield
+ * @param {{type:string, material:string}} options.mainHand  held in the right hand
+ * @param {{type:string, material:string}} options.offHand   held in the left hand
  * @param {boolean} options.hollow       leave the inside empty
  * @param {{tilt:number, turn:number, spin:number}} angles
- * @returns {{sizeX:number, sizeY:number, sizeZ:number, voxels:Int32Array}} filled blocks as
- *          [x, y, z, 0xRRGGBB, ...] quadruples
+ * @returns {{sizeX:number, sizeY:number, sizeZ:number, voxels:Int32Array, names:string[]}}
+ *          filled blocks as [x, y, z, value] quadruples: value >= 0 is a colour
+ *          (0xRRGGBB) to match to blocks, value < 0 is the block names[-value - 1]
  */
 export function buildStatue(skin, options, angles) {
-    const { slim, scale, pose, headTurn, armour, weapon, shield, hollow } = options;
+    const { slim, scale, pose, headTurn, armour, hollow } = options;
     const legacy = skin.height === 32;
-    const joints = POSES[pose] ?? {};
+    const joints = options.joints ?? POSES[pose] ?? {};
     const aw = slim ? 3 : 4;
 
     const parts = {
@@ -343,26 +477,33 @@ export function buildStatue(skin, options, angles) {
     Object.assign(parts.leftLeg, legacy ? { uv: [0, 16], mirror: true } : { uv: [16, 48], overlay: [0, 48] });
     const baseParts = Object.values(parts);
 
-    const armourColorBase = armour.material === 'leather' ? armour.color : ARMOUR_COLORS[armour.material];
-    const shells = armourColorBase ? armourShells(parts, armour) : [];
+    const wearing = armour.material === 'leather' || ARMOUR_BLOCKS[armour.material];
+    const shells = wearing ? armourShells(parts, armour) : [];
 
-    // The weapon sits in the right hand, in the plane of the arm, blade forward.
-    const arm = parts.rightArm;
-    const armX = (arm.box[0] + arm.box[3]) / 2;
-    const grip = [armX, 12, 2];
-    const item = sprite(weapon.type, weapon.material);
+    // What each hand holds. A shield is a board strapped to the outside of
+    // its arm; anything else is an item picture held like in the game.
+    const swap = joints.weaponHand === 'left';
+    const holding = [
+        { arm: parts.rightArm, left: false, thing: swap ? options.offHand : options.mainHand },
+        { arm: parts.leftArm, left: true, thing: swap ? options.mainHand : options.offHand }
+    ];
+    const items = [];
+    const shields = [];
+    for (const { arm, left, thing } of holding) {
+        if (thing?.type === 'shield') {
+            const box = left ? [arm.box[3], 4, -6, arm.box[3] + 1, 24, 6] : [arm.box[0] - 1, 4, -6, arm.box[0], 24, 6];
+            shields.push({ arm, box, bounds: modelBounds(arm, box) });
+            continue;
+        }
+        const picture = thing && sprite(thing.type, thing.material);
+        if (!picture) continue;
+        const held = heldItem(picture, arm, left, scale);
+        held.bounds = modelBounds(arm, held.box);
+        items.push(held);
+    }
 
-    // The shield is strapped to the outside of the left arm.
-    const shieldBox = [parts.leftArm.box[3], 4, -6, parts.leftArm.box[3] + 1, 24, 6];
-
-    // Model-space bounds: each part with room for armour, the weapon, the shield.
+    // Model-space bounds: each part with room for armour.
     for (const part of baseParts) part.bounds = modelBounds(part, part.box, 1);
-    // The sprite's 16x16 square, placed so its grip pixel is in the hand.
-    const itemBounds = item && modelBounds(arm, [
-        armX - 0.5, grip[1] - (16 - item.grip[1]), grip[2] - item.grip[0],
-        armX + 0.5, grip[1] + item.grip[1] + 1, grip[2] + 16 - item.grip[0]
-    ]);
-    const shieldBounds = shield && modelBounds(parts.leftArm, shieldBox);
 
     const colorAt = (p) => {
         for (const part of baseParts) {
@@ -370,18 +511,15 @@ export function buildStatue(skin, options, angles) {
             const q = part.toLocal(p);
             if (inside(q, part.box)) return texel(skin, part, q);
         }
-        if (item && near(p, itemBounds)) {
-            const q = arm.toLocal(p);
-            if (q[0] >= armX - 0.5 && q[0] < armX + 0.5) {
-                const sx = Math.floor(item.grip[0] + (q[2] - grip[2]));
-                const sy = Math.floor(item.grip[1] - (q[1] - grip[1]));
-                const c = item.px.get(`${sx},${sy}`);
-                if (c) return c;
-            }
+        for (const held of items) {
+            if (!near(p, held.bounds)) continue;
+            const c = held.pixelAt(held.arm.toLocal(p));
+            if (c) return c;
         }
-        if (shield && near(p, shieldBounds)) {
-            const q = parts.leftArm.toLocal(p);
-            if (inside(q, shieldBox)) {
+        for (const shield of shields) {
+            if (!near(p, shield.bounds)) continue;
+            const q = shield.arm.toLocal(p);
+            if (inside(q, shield.box)) {
                 const rim = q[1] < 5 || q[1] >= 23 || q[2] < -5 || q[2] >= 5;
                 const boss = Math.abs(q[1] - 14) < 2 && Math.abs(q[2]) < 2;
                 if (rim || boss) return SHIELD_RIM;
@@ -392,17 +530,16 @@ export function buildStatue(skin, options, angles) {
             if (!near(p, shell.part.bounds)) continue;
             const q = shell.part.toLocal(p);
             if (inside(q, shell.part.box, 1) && shell.mask(q)) {
-                return armourColor(armourColorBase, armour.material, q, shell.part.box);
+                return armourAt(armour, q, shell.part.box);
             }
         }
         return null;
     };
 
-    // Bounding box: every part (with room for armour), the weapon and the shield.
+    // Bounding box: every part (with room for armour), and what the hands hold.
     const m = rotationMatrix(angles);
     const corners = [];
-    for (const b of [...baseParts.map((part) => part.bounds), itemBounds, shieldBounds]) {
-        if (!b) continue;
+    for (const b of [...baseParts, ...items, ...shields].map((thing) => thing.bounds)) {
         for (const x of [b[0], b[3]]) for (const y of [b[1], b[4]]) for (const z of [b[2], b[5]]) corners.push([x, y, z]);
     }
     const min = [Infinity, Infinity, Infinity];
@@ -419,6 +556,13 @@ export function buildStatue(skin, options, angles) {
     const [sx, sy, sz] = size;
 
     // Fill the grid: each block's centre, back through the rotation, into the model.
+    // Grid values: 0 empty, colour + 1, or -(index + 1) of a named block.
+    const names = [];
+    const named = (id) => {
+        let i = names.indexOf(id);
+        if (i < 0) i = names.push(id) - 1;
+        return -(i + 1);
+    };
     const grid = new Int32Array(sx * sy * sz);
     const p = [0, 0, 0];
     for (let y = 0; y < sy; y++) {
@@ -431,7 +575,8 @@ export function buildStatue(skin, options, angles) {
                 p[1] = m[1] * wx + m[4] * wy + m[7] * wz;
                 p[2] = m[2] * wx + m[5] * wy + m[8] * wz;
                 const c = colorAt(p);
-                if (c) grid[(y * sz + z) * sx + x] = ((c[0] << 16) | (c[1] << 8) | c[2]) + 1;
+                if (typeof c === 'string') grid[(y * sz + z) * sx + x] = named(c);
+                else if (c) grid[(y * sz + z) * sx + x] = ((c[0] << 16) | (c[1] << 8) | c[2]) + 1;
             }
         }
     }
@@ -448,7 +593,7 @@ export function buildStatue(skin, options, angles) {
                 if (!v) continue;
                 if (hollow && filled(x + 1, y, z) && filled(x - 1, y, z) && filled(x, y + 1, z) &&
                     filled(x, y - 1, z) && filled(x, y, z + 1) && filled(x, y, z - 1)) continue;
-                out.push(x, y, z, v - 1);
+                out.push(x, y, z, v > 0 ? v - 1 : v);
                 const p = [x, y, z];
                 for (let i = 0; i < 3; i++) {
                     if (p[i] < tightMin[i]) tightMin[i] = p[i];
@@ -457,7 +602,7 @@ export function buildStatue(skin, options, angles) {
             }
         }
     }
-    if (!out.length) return { sizeX: 0, sizeY: 0, sizeZ: 0, voxels: new Int32Array(0) };
+    if (!out.length) return { sizeX: 0, sizeY: 0, sizeZ: 0, voxels: new Int32Array(0), names, origin: [0, 0, 0] };
     const voxels = new Int32Array(out);
     for (let i = 0; i < voxels.length; i += 4) {
         voxels[i] -= tightMin[0];
@@ -468,6 +613,22 @@ export function buildStatue(skin, options, angles) {
         sizeX: tightMax[0] - tightMin[0] + 1,
         sizeY: tightMax[1] - tightMin[1] + 1,
         sizeZ: tightMax[2] - tightMin[2] + 1,
-        voxels
+        voxels,
+        names,
+        // Where the model's 0,0,0 (between the feet) ends up: the low corner of this block.
+        origin: [-lo[0] - tightMin[0], -lo[1] - tightMin[1], -lo[2] - tightMin[2]]
     };
+}
+
+// Where the tip of the main-hand item ends up, in model pixels, for the given
+// joints (used to aim gate guards' crossed swords). Null if nothing is held.
+export function mainHandTip(options, joints) {
+    const left = joints.weaponHand === 'left';
+    const picture = sprite(options.mainHand?.type, options.mainHand?.material);
+    if (!picture) return null;
+    const aw = options.slim ? 3 : 4;
+    const arm = left
+        ? makePart('leftArm', [4, 12, -2, 4 + aw, 24, 2], [5, 22, 0], joints.leftArm, 1)
+        : makePart('rightArm', [-4 - aw, 12, -2, -4, 24, 2], [-5, 22, 0], joints.rightArm, -1);
+    return arm.toModel(heldItem(picture, arm, left, options.scale).toArm(...picture.tip));
 }

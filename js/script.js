@@ -1,7 +1,8 @@
 import { colorToBlockId } from './color-to-block-id.js';
 import { voxelize } from './voxelize.js';
 import { buildLitematic } from './litematic.js';
-import { buildStatue, mannequinSkin, looksSlim } from './statue.js';
+import { buildStatue, mannequinSkin, looksSlim, takesMaterial, ARMOUR_BLOCK_COLORS } from './statue.js';
+import { buildGate, WALL_BLOCKS, FILL_BLOCKS } from './gate.js';
 
 const $ = (id) => document.getElementById(id);
 const imageLoader = $('imageLoader');
@@ -131,6 +132,16 @@ const blockById = new Map(allBlocks.map((block) => [block.id, block]));
 // Not used for matching colours, only for flag poles. It can be swapped like any block.
 const POLE_BLOCK = { id: 'minecraft:oak_fence', color: [162, 130, 78] };
 blockById.set(POLE_BLOCK.id, POLE_BLOCK);
+// Blocks placed by name (armour, gate walls) rather than matched by colour.
+const NAMED_COLORS = {
+    ...ARMOUR_BLOCK_COLORS,
+    ...WALL_BLOCKS,
+    ...Object.fromEntries(Object.values(FILL_BLOCKS).map(({ id, color }) => [id, color]))
+};
+for (const [id, color] of Object.entries(NAMED_COLORS)) {
+    if (!blockById.has(id)) blockById.set(id, { id, color });
+}
+const isMatchable = (id) => allBlocks.some((block) => block.id === id);
 
 // Blocks the image may be matched to.
 let enabledBlocks = new Set(Object.values(colorToBlockId));
@@ -418,6 +429,10 @@ function updatePreview() {
         updateStatue();
         return;
     }
+    if (mode.value === 'gate') {
+        updateGate();
+        return;
+    }
     if (!originalImage) {
         // Nothing to show yet (or a statue was showing before switching back).
         current = null;
@@ -522,7 +537,11 @@ function createMatcher(choices) {
     const blockGlass = [];
     const indexOfChoice = new Map();
     const nearestCache = new Map();
+    // Each block gets one number, whether it was matched or placed by name.
+    const indexOfName = new Map();
     const add = (name, color) => {
+        if (indexOfName.has(name)) return indexOfName.get(name);
+        indexOfName.set(name, blockNames.length);
         blockNames.push(name);
         blockColors.push(blockById.get(swaps.get(name))?.color ?? color);
         blockGlass.push(isGlass(swaps.get(name) ?? name));
@@ -542,7 +561,13 @@ function createMatcher(choices) {
         }
         return idx;
     };
-    return { blockNames, blockColors, blockGlass, add, match };
+    // A block placed by name, not matched from a colour.
+    const namedIds = new Set();
+    const named = (id) => {
+        namedIds.add(id);
+        return add(id, NAMED_COLORS[id] ?? blockById.get(id)?.color ?? [128, 128, 128]);
+    };
+    return { blockNames, blockColors, blockGlass, namedIds, add, match, named };
 }
 
 function findClosestColor(r, g, b, colors) {
@@ -594,8 +619,9 @@ function renderMaterials() {
             remove.type = 'button';
             remove.className = 'small';
             remove.textContent = "Don't use";
-            // The flag pole isn't matched from the picture, so it can only be swapped.
-            remove.hidden = name === POLE_BLOCK.id;
+            // Blocks placed by name (flag pole, armour, walls) aren't matched
+            // from colours, so they can only be swapped.
+            remove.hidden = !isMatchable(name) || current.namedIds?.has(name);
             remove.addEventListener('click', () => {
                 enabledBlocks.delete(name);
                 blockPalette.value = 'custom';
@@ -777,29 +803,38 @@ let statueSkin = null;
 let statueName = 'statue';
 
 function updateStatueControls() {
-    const statue = mode.value === 'statue';
-    for (const el of document.querySelectorAll('.picture-only')) el.hidden = statue;
-    for (const el of document.querySelectorAll('.statue-only')) el.hidden = !statue;
+    const statue = mode.value !== 'picture';
+    for (const el of document.querySelectorAll('[data-modes]')) {
+        el.hidden = !el.dataset.modes.split(' ').includes(mode.value);
+    }
+    $('statueLegend').textContent = mode.value === 'gate' ? 'Guards' : 'Player statue';
     $('canvasCaption').textContent = statue ? 'Skin' : 'Picture in blocks';
     canvas.style.width = statue ? '192px' : '';
     const armour = $('armour').value;
     $('armourPieces').hidden = armour === 'none';
     $('leatherColorLabel').hidden = armour !== 'leather';
-    $('weaponMaterialLabel').hidden = !['sword', 'axe', 'pickaxe'].includes($('weapon').value);
+    $('mainMaterialLabel').hidden = !takesMaterial($('mainHand').value);
+    $('offMaterialLabel').hidden = !takesMaterial($('offHand').value);
 }
 
+let gateVisited = false;
 mode.addEventListener('change', () => {
+    // Guards look best a little shorter than the wall, so start them at 32 tall.
+    if (mode.value === 'gate' && !gateVisited) {
+        gateVisited = true;
+        $('statueScale').value = '1';
+    }
     updateStatueControls();
     schedulePreview();
 });
 
-for (const id of ['armour', 'weapon']) {
+for (const id of ['armour', 'mainHand', 'offHand']) {
     $(id).addEventListener('change', () => {
         updateStatueControls();
         schedulePreview();
     });
 }
-for (const id of ['slim', 'statueScale', 'hollow', 'pose', 'leatherColor', 'helmet', 'chestplate', 'leggings', 'boots', 'weaponMaterial', 'shield']) {
+for (const id of ['slim', 'statueScale', 'hollow', 'pose', 'leatherColor', 'helmet', 'chestplate', 'leggings', 'boots', 'mainMaterial', 'offMaterial']) {
     $(id).addEventListener('change', schedulePreview);
 }
 $('headTurn').addEventListener('input', () => {
@@ -865,23 +900,10 @@ $('username').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') $('loadUsername').click();
 });
 
-function updateStatue() {
-    const choices = allBlocks.filter((block) => enabledBlocks.has(block.id));
-    if (!choices.length) {
-        current = null;
-        stats.textContent = 'No blocks are switched on. Choose at least one block to use.';
-        $('materialsBox').style.display = 'none';
-        render3d();
-        return;
-    }
-
-    const skin = statueSkin ?? mannequinSkin();
-    canvas.width = skin.width;
-    canvas.height = skin.height;
-    ctx.putImageData(new ImageData(new Uint8ClampedArray(skin.data), skin.width, skin.height), 0, 0);
-
+// The statue settings, shared by statues and gate guards.
+function statueOptions() {
     const hex = $('leatherColor').value;
-    const model = buildStatue(skin, {
+    return {
         slim: $('slim').checked,
         scale: Number($('statueScale').value),
         pose: $('pose').value,
@@ -894,26 +916,103 @@ function updateStatue() {
             leggings: $('leggings').checked,
             boots: $('boots').checked
         },
-        weapon: { type: $('weapon').value, material: $('weaponMaterial').value },
-        shield: $('shield').checked,
+        mainHand: { type: $('mainHand').value, material: $('mainMaterial').value },
+        offHand: { type: $('offHand').value, material: $('offMaterial').value },
         hollow: $('hollow').checked
-    }, getAngles());
+    };
+}
 
+// Shows the skin in the small preview, and returns it.
+function showSkin() {
+    const skin = statueSkin ?? mannequinSkin();
+    canvas.width = skin.width;
+    canvas.height = skin.height;
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(skin.data), skin.width, skin.height), 0, 0);
+    return skin;
+}
+
+// Turns a model (statue or gate) into blocks: colours matched to the
+// switched-on blocks, named blocks placed as they are. Then shows it.
+function showModel(model) {
+    const choices = allBlocks.filter((block) => enabledBlocks.has(block.id));
+    if (!choices.length) {
+        current = null;
+        stats.textContent = 'No blocks are switched on. Choose at least one block to use.';
+        $('materialsBox').style.display = 'none';
+        render3d();
+        return;
+    }
     const matcher = createMatcher(choices);
     const hits = new Int32Array(model.voxels.length);
     for (let i = 0; i < hits.length; i += 4) {
-        const rgb = model.voxels[i + 3];
+        const value = model.voxels[i + 3];
         hits[i] = model.voxels[i];
         hits[i + 1] = model.voxels[i + 1];
         hits[i + 2] = model.voxels[i + 2];
-        hits[i + 3] = matcher.match(rgb >> 16, (rgb >> 8) & 255, rgb & 255);
+        hits[i + 3] = value < 0
+            ? matcher.named(model.names[-value - 1])
+            : matcher.match(value >> 16, (value >> 8) & 255, value & 255);
     }
     const shape = { sizeX: model.sizeX, sizeY: model.sizeY, sizeZ: model.sizeZ, hits, radius: Infinity };
-    current = { shape, blockNames: matcher.blockNames, blockColors: matcher.blockColors, blockGlass: matcher.blockGlass };
+    current = {
+        shape,
+        blockNames: matcher.blockNames,
+        blockColors: matcher.blockColors,
+        blockGlass: matcher.blockGlass,
+        namedIds: matcher.namedIds
+    };
 
-    stats.textContent = `${shape.sizeX} × ${shape.sizeY} × ${shape.sizeZ} (W × H × L) · ${(hits.length / 4).toLocaleString()} blocks · ${finalBlocks().names.length} block types`;
+    stats.textContent = `${shape.sizeX} × ${shape.sizeY} × ${shape.sizeZ} (W × H × L) · ${(hits.length / 4).toLocaleString()} blocks · ${finalBlocks().names.length} block types`
+        + (model.warning ? ` · ${model.warning}` : '');
     renderMaterials();
     render3d();
+}
+
+function updateStatue() {
+    const skin = showSkin();
+    showModel(buildStatue(skin, statueOptions(), getAngles()));
+}
+
+// --- Gate -------------------------------------------------------------------------
+
+const intIn = (id, lo, hi) => Math.max(lo, Math.min(hi, Math.round(Number($(id).value)) || lo));
+
+for (const id of ['gateWidth', 'gateHeight', 'gateThickness', 'wallBlock', 'battlements', 'openWidth', 'openHeight',
+    'arched', 'gateFill', 'wallPicture', 'guards', 'mirrorGuard']) {
+    $(id).addEventListener('change', schedulePreview);
+}
+
+function updateGate() {
+    const skin = showSkin();
+    const width = intIn('gateWidth', 5, 256);
+    const height = intIn('gateHeight', 5, 256);
+
+    // The picture, stretched over the wall's front.
+    let pictureAt = null;
+    if ($('wallPicture').checked && originalImage) {
+        canvas.width = width;
+        canvas.height = height;
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(originalImage, 0, 0, width, height);
+        const data = ctx.getImageData(0, 0, width, height).data;
+        pictureAt = (x, y) => {
+            const i = (y * width + x) * 4;
+            if (transparent.checked && data[i + 3] < 128) return -1;
+            return (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+        };
+    }
+
+    showModel(buildGate({
+        width,
+        height,
+        thickness: intIn('gateThickness', 1, 16),
+        wallBlock: $('wallBlock').value,
+        opening: { width: intIn('openWidth', 1, 254), height: intIn('openHeight', 1, 256), arched: $('arched').checked },
+        fill: $('gateFill').value,
+        battlements: $('battlements').checked,
+        pictureAt,
+        guards: $('guards').value === '2' ? { skin, statue: statueOptions(), mirror: $('mirrorGuard').checked } : null
+    }));
 }
 
 // --- Export -------------------------------------------------------------------
@@ -933,7 +1032,7 @@ $('generate').addEventListener('click', async () => {
     const hits = current.shape.hits.slice();
     for (let i = 3; i < hits.length; i += 4) hits[i] = remap[hits[i]];
     const angles = getAngles();
-    const name = mode.value === 'statue' ? statueName : imageName;
+    const name = { picture: imageName, statue: statueName, gate: `${statueName === 'statue' ? '' : `${statueName}_`}gate` }[mode.value];
     const bytes = await buildLitematic({ ...current.shape, hits }, names, {
         name,
         description: `Made with Instamapart. Tilt ${angles.tilt}°, turn ${angles.turn}°, spin ${angles.spin}°.`
@@ -948,4 +1047,7 @@ $('generate').addEventListener('click', async () => {
 renderBlockPicker();
 updateShapeControls();
 updateStatueControls();
+// The browser may have kept the form's choices from last time (e.g. statue
+// mode after a reload), so build whatever they ask for.
+updatePreview();
 render3d();

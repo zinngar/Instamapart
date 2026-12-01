@@ -31,12 +31,22 @@ Switch **Make** to **A player statue** to build a 3D statue of a Minecraft playe
 
 - **Skin:** upload a skin PNG, or type a username and press **Load skin** (skins come from [mc-heads.net](https://mc-heads.net)). Slim (Alex-style) arms are detected automatically, and a plain mannequin shows until a skin is loaded.
 - **Size:** 1 to 6 blocks per skin pixel (32 to 192 blocks tall). **Hollow inside** saves blocks on bigger statues.
-- **Pose:** standing, walking, waving, sword raised, victory, aiming a bow, zombie arms or sitting, plus a head-turn slider.
-- **Armour:** leather (any colour), chainmail, iron, gold, diamond or netherite, with each piece switched on or off.
-- **Weapon:** sword, axe, pickaxe, bow or trident in the right hand (tools in any material), and an optional shield on the left arm.
+- **Pose:** standing, walking, waving, sword raised, victory, aiming a bow, zombie arms, sitting or crossed swords, plus a head-turn slider.
+- **Armour:** leather (any colour), chainmail, iron, gold, diamond or netherite, with each piece switched on or off. Metal armour is built from the real blocks (iron blocks, gold blocks, diamond blocks, netherite blocks) with a darker block for the trim, chainmail has see-through gaps, and leather is matched to your colour. Swap any of them in the materials list.
+- **Main hand and offhand:** each hand can hold a sword, axe, pickaxe, shovel, hoe (in wooden, stone, iron, golden, diamond or netherite), mace, bow, crossbow, trident or shield. Items are held the way the game holds them in third person (same position, angle and size); the item pictures are lookalikes drawn for Instamapart.
 - Use **Turn** under Angle to choose which way the statue faces. The block palette, swaps and materials list work the same as for pictures.
 
 The armour, weapon and shield looks are simple designs made for Instamapart, coloured by material.
+
+## Gates With Guards
+
+Switch **Make** to **A gate with guards** to build a wall with a gateway and two statue guards standing in front.
+
+- **Wall:** width, height, thickness and block (stone bricks, cobblestone, deepslate bricks, blackstone bricks, bricks, sandstone, quartz or oak planks), with optional battlements along the top.
+- **Opening:** width and height, with an arched or square top. Fill it with iron bars (a portcullis), oak fence or glass panes, or leave it open.
+- **Picture:** tick "Put the uploaded picture on the wall" to cover the front of the wall with your picture, matched to your block palette.
+- **Guards:** two guards (or none), using the Guards settings for skin, size, pose, armour and weapons. The right-hand guard can be mirrored so the pair is symmetrical. With the **Crossed swords** pose, each guard holds its main-hand item in the inner hand and leans it in so the tips meet over the gateway.
+- The gate faces south. Rotate it in Litematica when you place it.
 
 ## Running Locally
 
