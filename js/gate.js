@@ -112,7 +112,7 @@ export function buildGate(options) {
         if (guards.statue.pose === 'crossed' && facing) {
             // Facing each other, each guard holds its sword forward and up at
             // the other; stand them so the tips just meet over the middle.
-            const joints = { rightArm: { pitch: 50 }, leftArm: { pitch: 15 } };
+            const joints = { rightArm: { pitch: 70 }, leftArm: { pitch: 15 } };
             const tip = mainHandTip(guards.statue, joints);
             if (tip) guardX = Math.ceil(cx - tip[2] * s);
             statueOptions = { ...guards.statue, joints };

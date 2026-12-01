@@ -39,13 +39,13 @@ const applyInverse = (m, v) => [
 // Joint angles in degrees. pitch swings a limb forward, roll lifts it out to
 // the side, yaw turns it (positive towards the statue's left). Held items are
 // fixed to the hand like in the game, so a sword hanging at the side points
-// forward; raising the arm forward to about 80 degrees stands it upright.
+// forward; raising the arm forward to about 100 degrees stands it upright.
 // weaponHand: 'left' swaps what the hands hold.
 export const POSES = {
     standing: {},
     walking: { rightArm: { pitch: 30 }, leftArm: { pitch: -30 }, rightLeg: { pitch: -25 }, leftLeg: { pitch: 25 } },
     waving: { rightArm: { pitch: 10, roll: 150 }, leftArm: { roll: 5 } },
-    attacking: { rightArm: { pitch: 80 }, leftArm: { pitch: 20 }, rightLeg: { pitch: 15 }, leftLeg: { pitch: -15 } },
+    attacking: { rightArm: { pitch: 100 }, leftArm: { pitch: 20 }, rightLeg: { pitch: 15 }, leftLeg: { pitch: -15 } },
     victory: { rightArm: { roll: 150 }, leftArm: { roll: 150 } },
     aiming: { rightArm: { pitch: 90, yaw: 20 }, leftArm: { pitch: 90, yaw: -35 } },
     zombie: { rightArm: { pitch: 90 }, leftArm: { pitch: 90 } },
@@ -53,7 +53,7 @@ export const POSES = {
     // Sword upright in the left hand, arm reaching in across the body and the
     // blade leaning in. Gate guards get the lean worked out so their tips meet
     // over the gate.
-    crossed: { leftArm: { pitch: 80, yaw: 45, roll: -20 }, weaponHand: 'left' }
+    crossed: { leftArm: { pitch: 100, yaw: 45, roll: -20 }, weaponHand: 'left' }
 };
 
 // Armour is built from the real blocks of its material, with a darker block
@@ -399,9 +399,11 @@ function heldItem(item, arm, left, scale) {
     const turn = multiply(rotX(rad(hold.rotation[0])), multiply(rotY(rad(hold.rotation[1])), rotZ(rad(hold.rotation[2]))));
     const side = left ? -1 : 1;
     const pivotX = left ? 5 : -5;
-    // Item display space (x across, y up the item, z out of it) -> arm space.
-    // For the left hand it's mirrored, as in the game.
-    const toArm = (v) => [side * v[0], -v[2], v[1]];
+    // The game's hand frame -> arm space. In the game, the item's frame is
+    // the arm's turned so its y points forward out of the fist and its z
+    // points up the arm; x points across (towards the body for the right
+    // hand). The left hand is the mirror image, as in the game.
+    const toArm = (v) => [-side * v[0], v[2], v[1]];
     const shift = toArm(hold.translation);
     const centre = [pivotX - side + shift[0], 12 + shift[1], 2 + shift[2]];
     const k = hold.scale;
@@ -413,7 +415,7 @@ function heldItem(item, arm, left, scale) {
         // Arm-space point -> item pixel (x, y from the top left), or null if off the item.
         pixelAt: (q) => {
             const d = [q[0] - centre[0], q[1] - centre[1], q[2] - centre[2]];
-            const v = [side * d[0], d[2], -d[1]];
+            const v = [-side * d[0], d[2], d[1]];
             const s = applyInverse(turn, v);
             if (s[2] < -half || s[2] >= half) return null;
             return item.px.get(`${Math.floor(s[0] / k + 8)},${Math.floor(8 - s[1] / k)}`) ?? null;
